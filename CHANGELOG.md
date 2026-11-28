@@ -94,6 +94,16 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
 
 ### Server (Paper plugin)
 
+- **`find_defects`: map QA for a whole map.** Reads a box of up to 80 million blocks (500 x 500 x 100 and more) chunk
+  by chunk and searches it off the main thread for what a level designer must fix, grouped by kind, biggest first:
+  `floating` (groups of blocks held by nothing, plants and torches over air that can't stay there, sand or gravel over
+  air), `floating_leaves` (leaves joined to no log and resting on nothing: a cut crown's remains; leaves joined to a log
+  through other leaves are attached however far), `cut_trees` (trees floating, trunks ending in the air under their
+  crown, pasted trees missing blocks since their paste), `trees_in_builds` (logs and leaves touching the blocks of a
+  build, named by the pasted copy or claim they belong to; trunks in paving and bushes on the ground aside) and
+  `floating_displays` (floor furniture with air under it). Barriers hold only what stands on them, furniture collision
+  cells like blocks. `fix` removes the safe ones (floating leaves, single blocks, plants) as one undo step; `format: json`
+  for programs.
 - **`check` measures models, not just their bounds.** Furniture and display models are read as the boxes of their
   elements, so the checks know what a model fills. New checks: `collision` (furniture players walk into, above their
   knees and under their head, where it has no collision cell, with the footprint offsets to add), `overlaps` (furniture

@@ -15,7 +15,7 @@ overlays and furniture that go with them.
 | **Displays** | `list_displays`, `edit_displays` (move, turn, scale, stretch, view range), `spawn_display`, `remove_displays`, `list_models` ([displays and models](displays.md)) |
 | **Entities** | `list_entities`, `edit_entities`, `remove_entities`, `copy_entities`: any entity's name, scoreboard tags, persistent data and NBT, a display's view range, a text display's text, a mob's AI, attributes and health, in bulk; removed with undo, copied ([entities](displays.md#entities)) |
 | **Objects** | `object_kinds`, `list_objects`, `place_objects`, `edit_objects`, `remove_objects`: what plugins draw with entities and declare ([world objects](../developers/world-objects.md)) |
-| **Checking** | `check`, `measure_site`, `repair_terrain`, `connect_doors` |
+| **Checking** | `check`, `find_defects`, `measure_site`, `repair_terrain`, `connect_doors` |
 | **Context** | `set_mark`, `claim`, `world_profile`, `points` ([world context](world-context.md)) |
 | **Undo** | `undo` reverts your own changes, furniture, displays and objects included, `history` lists them ([undo](#undo)) |
 
@@ -39,6 +39,26 @@ elements (from the server's resource packs, `resources.packs` in the config) and
 `list_furniture {audit: true}` checks the definitions themselves: each floor furniture's model against its footprint
 on an open floor, the floor cells players walk into it without a collision cell (and what part of each its model
 fills), and the footprint cells its model doesn't fill.
+
+## find_defects
+
+`find_defects` is QA for a whole map (500 x 500 blocks and more, up to 80 million blocks): it reads the box chunk by
+chunk and lists, grouped by kind and biggest first, what a level designer must fix, with positions, the block and a
+short reason. Give the box from at or under the ground (its bottom layer and the blocks around the box hold everything)
+to above the tallest build or tree.
+
+| Kind | Finds |
+|---|---|
+| `floating` | Groups of blocks held by nothing: joined by no face to the ground, a build or the blocks around the box (a plant holds only plants, so a block resting on a flower floats; a barrier holds only what stands on it, a furniture's collision cells hold like blocks). Plants, carpets and torches over air that the game would drop (those hanging under a block are left alone), sand and gravel over air |
+| `floating_leaves` | Leaves joined to no log and held by nothing: a cut crown's remains. Leaves joined to a log through other leaves, or by a corner, are attached however far they reach |
+| `cut_trees` | Trees floating, trunks ending in the air or in water under their crown (with the gap), and pasted trees (copies whose blocks are mostly logs and leaves) missing blocks since their paste, a gap between two logs counted apart |
+| `trees_in_builds` | Logs and leaves touching blocks of a build (anything but natural ground, trees and plants), named by the pasted copy or the claim the block belongs to, and trees inside `build` claims. Paving around a trunk's foot, bushes and hedges resting on the ground, and trees nested in the copy they touch are fine |
+| `floating_displays` | Floor furniture with air under its whole base, not standing on another furniture nor mounted against a block |
+
+`kinds` narrows it, `limit` caps the findings listed per kind (the summary counts them all), `format: json` returns them
+for programs. `fix: true` removes the findings marked fixable (floating leaves, single floating blocks, plants that
+can't stay and the plants hanging under them), as one undo step, skipping blocks changed since or in an area someone
+else locked.
 
 ## Undo
 
