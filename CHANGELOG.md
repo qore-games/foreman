@@ -9,6 +9,12 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
 
 - A paste's record of the blocks it wrote frees its compressor's native memory at once instead of at the next garbage
   collection (map rebuilds of thousands of pastes held it in the server's native heap).
+- Renders and model checks drew an item display from its item model definition's first model alone (a composite's
+  first part, a select's fallback), whatever its item: displays drawing a grid of cells picked by `custom_model_data`
+  showed as one cell, off to the side. Definitions are now evaluated as the client does for the item shown: every part
+  of a composite, `range_dispatch`, `condition` and `select` on `custom_model_data` by its floats, flags and strings,
+  each node's `transformation`, `empty` drawing nothing; other properties (time, the holder, damage…) show their default
+  case as before.
 
 ### Test players (plugin)
 
@@ -88,6 +94,17 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
 
 ### Server (Paper plugin)
 
+- **`check` measures models, not just their bounds.** Furniture and display models are read as the boxes of their
+  elements, so the checks know what a model fills. New checks: `collision` (furniture players walk into, above their
+  knees and under their head, where it has no collision cell, with the footprint offsets to add), `overlaps` (furniture
+  models going into each other or into a display, beyond 0.1 block) and `objects` (cables and other world objects drawn
+  along a line through blocks or models, or with an end hanging from nothing). `furniture` also finds floor furniture
+  sunk into the blocks under it, hanging over air or water off an edge (a base spanning a gap, a bridge, is fine) or
+  floating, and wall furniture bigger than the wall behind it. `place_furniture` reports collision gaps of what it
+  placed. `check` takes a `limit` and says how many issues each check found.
+- **`list_furniture` `audit`.** Each floor furniture's model against its footprint, standing on an open floor: its
+  bounds, the floor cells players walk into it without a collision cell (with what part of each the model fills) and
+  the footprint cells its model doesn't fill.
 - **Linked when given `foreman.client`.** A player made operator, or given the permission by a permission plugin, while
   online is linked at once (when the server sends them their commands again) instead of on their next join, and
   unlinked when they lose it. The mod of a player without it is told so (`denied` on the bridge): its hub and messages

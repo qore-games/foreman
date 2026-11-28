@@ -26,6 +26,20 @@ need a jump, blocked doors, wrong double-door hinges, furniture in front of door
 builds, cliffs, steep or broken roads, floating blocks and overlapping claims. The client draws what it found as the
 *Check issues* overlay.
 
+With a [furniture plugin](../developers/furniture.md), it reads furniture and display models as the boxes of their
+elements (from the server's resource packs, `resources.packs` in the config) and also finds:
+
+| Check | Finds |
+|---|---|
+| `collision` | Furniture models players walk into (above their knees, under their head) where the furniture has no collision cell, with the footprint offsets to add (front facing north) |
+| `overlaps` | Furniture models going into each other or into a display's model by more than 0.1 block (displays not saved with the world, flat ones and world objects' are left out) |
+| `furniture` | Besides models inside walls and fronts facing a wall: floor furniture sunk into the blocks under it, hanging over air or water off an edge (a base spanning a gap is fine) or floating, and wall furniture bigger than the wall behind it |
+| `objects` | [World objects](../developers/world-objects.md) drawn along a line (cables, ropes) passing through blocks or models, or with an end touching no block, model nor other line |
+
+`list_furniture {audit: true}` checks the definitions themselves: each floor furniture's model against its footprint
+on an open floor, the floor cells players walk into it without a collision cell (and what part of each its model
+fills), and the footprint cells its model doesn't fill.
+
 ## Undo
 
 Every change is one undo step, recorded in the history of whoever made it: each player has their own (their AI's

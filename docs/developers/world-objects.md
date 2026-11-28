@@ -66,7 +66,9 @@ A `WorldObject` is what you give back: its `id` (yours, stable while it exists: 
 `anchors` (exact positions, as many as its shape has), `data` (a `LayoutData` of its field values; Foreman fills in the
 defaults it lacks) and its `outline`: the line where it shows, which the editor draws, picks with the crosshair and
 highlights. A sagging rope's outline is its curve, a polyline you compute the way your renderer bends it; without one
-it is the line through its anchors (a point: a marker at it).
+it is the line through its anchors (a point: a marker at it). `check` (`objects`) walks the outline of line kinds for
+blocks and furniture models it passes through and ends that hang from nothing; when the id is the UUID of the display
+entity you draw it with, `overlaps` leaves that display to it.
 
 ```java
 final class Ziplines implements ObjectHandler {

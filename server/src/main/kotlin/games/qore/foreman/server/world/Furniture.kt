@@ -25,15 +25,19 @@ object Furniture {
 
     /**
      * [cells]: its collision blocks. [interactive]: it has behaviours (seat, container…), so players must reach it.
-     * [entity]: the display entity, for its model. [handle]: the provider's id for it.
+     * [entity]: the display entity, for its model. [handle]: the provider's id for it. [surfaces]: its type's (floor,
+     * wall…), empty when unknown.
      */
     data class Placed(
         val id: String, val x: Int, val y: Int, val z: Int, val yaw: Float, val state: String,
         val cells: List<BlockVector3> = emptyList(), val interactive: Boolean = false, val entity: UUID? = null, val handle: UUID? = null,
+        val surfaces: Set<String> = emptySet(),
     )
 
+    /** Main thread. */
     fun of(p: PlacedFurniture) = Placed(
         p.type, p.x, p.y, p.z, p.yaw, p.state, p.cells.map { BlockVector3.at(it.blockX, it.blockY, it.blockZ) }, p.interactive, p.entity, p.handle,
+        runCatching { provider?.type(p.type)?.surfaces() }.getOrNull().orEmpty(),
     )
 
     /**

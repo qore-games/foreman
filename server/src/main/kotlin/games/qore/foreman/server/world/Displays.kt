@@ -16,11 +16,14 @@ import java.util.UUID
  * client draws them.
  */
 object Displays {
-    /** What the client needs to draw one display: read on the main thread, baked later. */
-    class Entry(val id: UUID, val pose: Matrix4d, val item: String?, val block: BlockData?)
+    /**
+     * What the client needs to draw one display: read on the main thread, baked later. [saved]: it is saved with the
+     * world (a plugin's derived parts, made again when they load, aren't). [data]: what of its item picks the models.
+     */
+    class Entry(val id: UUID, val pose: Matrix4d, val item: String?, val block: BlockData?, val saved: Boolean = true, val data: ModelData = ModelData.NONE)
 
-    /** A display baked in world coordinates. */
-    class Shown(val id: UUID, val baked: Baked)
+    /** A display baked in world coordinates: [what] it shows (an item model, a block). */
+    class Shown(val id: UUID, val baked: Baked, val what: String = "", val saved: Boolean = true)
 
     /** Main thread. */
     fun read(world: World, box: Box): List<Entry> {
@@ -46,10 +49,10 @@ object Displays {
                 val meta = stack.itemMeta
                 val model = if (meta != null && meta.hasItemModel()) meta.itemModel.toString() else stack.type.key.toString()
                 // ItemDisplayRenderer turns the item half a turn before rendering it with its display context.
-                Entry(e.uniqueId, pose.rotateY(Math.PI), model, null)
+                Entry(e.uniqueId, pose.rotateY(Math.PI), model, null, e.isPersistent, ModelData.of(meta))
             }
 
-            is BlockDisplay -> Entry(e.uniqueId, pose, null, e.block)
+            is BlockDisplay -> Entry(e.uniqueId, pose, null, e.block, e.isPersistent)
             else -> null
         }
     }
@@ -57,8 +60,8 @@ object Displays {
     /** Bakes [entries] to world quads. Off the main thread is fine. */
     fun bake(entries: List<Entry>): List<Shown> = entries.mapNotNull { e ->
         when {
-            e.item != null -> Models.item(e.item)?.let { m -> Shown(e.id, m.baked.transformed(Matrix4d(e.pose).mul(m.fixed))) }
-            e.block != null -> Shown(e.id, Models.block(e.block).transformed(e.pose))
+            e.item != null -> Models.item(e.item, e.data)?.let { m -> Shown(e.id, m.baked.transformed(Matrix4d(e.pose).mul(m.fixed)), e.item, e.saved) }
+            e.block != null -> Shown(e.id, Models.block(e.block).transformed(e.pose), e.block.material.key.toString(), e.saved)
             else -> null
         }?.takeIf { !it.baked.empty }
     }

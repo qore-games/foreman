@@ -46,6 +46,11 @@ is where its display shows the model attached to a face of a block (`DOWN` under
 (`list_furniture`'s `poses`), so return the ones your placement really gives. By default it is `pose` on a floor and
 nothing elsewhere.
 
+`check` compares what players meet with these: the model (its elements, posed by the display) against the cells of
+each placed furniture (`collision`: model players walk into where no cell stops them), against the blocks under and
+behind it, and against other models. `list_furniture {audit: true}` does it for each type's `footprint` and floor
+`pose`: run it after changing either.
+
 ## The look of each furniture
 
 [`edit_displays`](../server/displays.md#furniture) perfects a furniture's look in place: it changes the

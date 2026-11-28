@@ -20,7 +20,7 @@ import kotlin.math.roundToInt
  * with coordinates. Each check is independent; [ALL] runs them all.
  */
 object Checks {
-    val ALL = listOf("walk", "doors", "ground", "terrain", "roads", "furniture", "floating", "claims")
+    val ALL = listOf("walk", "doors", "ground", "terrain", "roads", "furniture", "collision", "overlaps", "objects", "floating", "claims")
 
     enum class Severity { ERROR, WARNING }
 
@@ -91,7 +91,14 @@ object Checks {
         }
     }
 
-    fun run(grid: Grid, furniture: List<Furniture.Placed>, shown: List<Displays.Shown>, checks: Set<String>, options: Options): Report {
+    /**
+     * Runs [checks] on [grid] with the [furniture] and displays ([shown]) in it, and the world objects drawn along a line
+     * ([lines]); [objectDisplays]: the displays world objects are drawn with (checked as objects, not as models).
+     */
+    fun run(
+        grid: Grid, furniture: List<Furniture.Placed>, shown: List<Displays.Shown>, checks: Set<String>, options: Options,
+        lines: List<ModelChecks.Line> = emptyList(), objectDisplays: Set<java.util.UUID> = emptySet(),
+    ): Report {
         val issues = ArrayList<Issue>()
         val notes = ArrayList<String>()
         val hinges = ArrayList<Pair<BlockVector3, Door.Hinge>>()
@@ -108,13 +115,20 @@ object Checks {
         if ("ground" in checks) ground(grid, terrain, structures, issues)
         if ("terrain" in checks) cliffs(terrain, structures, issues)
         if ("roads" in checks) roads(grid, terrain, structures, options, issues)
-        if ("furniture" in checks) furniture(grid, furniture, visuals, issues)
+        if ("furniture" in checks) {
+            furniture(grid, furniture, visuals, issues)
+            ModelChecks.standing(grid, furniture, visuals, issues)
+            ModelChecks.decals(grid, furniture, visuals, issues)
+        }
+        if ("collision" in checks) ModelChecks.collision(walk, furniture, visuals, issues)
+        if ("overlaps" in checks) ModelChecks.overlaps(furniture, shown, objectDisplays, issues)
+        if ("objects" in checks) ModelChecks.lines(grid, lines, furniture, shown, objectDisplays, issues)
         if ("floating" in checks) floating(grid, issues)
         if ("claims" in checks) claims(grid.box, options.claims, issues)
         return Report(grid.box, issues, structures, notes, hinges, steps)
     }
 
-    private fun cellKey(x: Int, y: Int, z: Int) = (x.toLong() and 0x3ffffff shl 38) or ((y.toLong() and 0xfff) shl 26) or (z.toLong() and 0x3ffffff)
+    fun cellKey(x: Int, y: Int, z: Int) = (x.toLong() and 0x3ffffff shl 38) or ((y.toLong() and 0xfff) shl 26) or (z.toLong() and 0x3ffffff)
 
     // ---- Structures ---------------------------------------------------------------------------------------------
 

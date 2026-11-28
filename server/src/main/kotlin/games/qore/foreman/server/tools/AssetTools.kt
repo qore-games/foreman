@@ -32,6 +32,8 @@ import games.qore.foreman.server.world.Assets
 import games.qore.foreman.server.world.Checks
 import games.qore.foreman.server.world.Displays
 import games.qore.foreman.server.world.Grid
+import games.qore.foreman.server.world.ModelChecks
+import games.qore.foreman.server.world.Models
 import games.qore.foreman.server.world.Walk
 import games.qore.foreman.server.world.Change
 import games.qore.foreman.server.world.Chunks
@@ -177,6 +179,10 @@ object AssetTools {
                 bool("poses", "With format json: each one's display pose, from the corner of its root block, for every rotation step " +
                     "(floor: as placed on a floor; down, north, south, east, west: attached to that face of a block, where it goes): " +
                     "4x4 matrices, column-major, the model's display.fixed transform still to multiply in. For clients previewing placements", required = false)
+                bool("audit", "Compare each one's model with its footprint, standing on an open floor facing north: its model's " +
+                    "bounds, the floor cells players walk into it without a collision cell (offsets to add to its footprint) " +
+                    "and the footprint cells its model doesn't fill (invisible walls). Use it to fix or review definitions; " +
+                    "narrow it with filter (default false)", required = false)
             },
             provider = provider,
         ) { args -> listFurniture(plugin, args) },
@@ -632,6 +638,7 @@ object AssetTools {
                     (model == null || runCatching { t.model() }.getOrNull() == model)
             }
         }
+        if (args.bool("audit", false)) return ToolResult.text(audit(types))
         if (args.string("format", "text") == "json") {
             val poses = args.bool("poses", false)
             return ToolResult.text(GsonBuilder().disableHtmlEscaping().create().toJson(JsonArray().apply {
@@ -654,6 +661,34 @@ object AssetTools {
                 "id surfaces footprint(x*y*z, unrotated) rotations — notes\n" + lines.take(300).joinToString("\n") +
                     if (lines.size > 300) "\n… ${lines.size - 300} more: use a filter" else ""
         )
+    }
+
+    /** list_furniture's audit of [types]: each model against its footprint ([ModelChecks.audit]). */
+    private fun audit(types: List<FurnitureType>): String {
+        if (types.size > 400) throw ToolError("${types.size} furniture match: audit up to 400, narrow it with filter")
+        val (floor, other) = Sync.main { types.partition { "floor" in it.surfaces() } }
+        val subjects = Sync.main { floor.map { t -> Triple(t.id(), runCatching { t.model() }.getOrNull(), runCatching { t.pose(0f) }.getOrNull() to t.footprint()) } }
+        val out = StringBuilder("Models against footprints, standing on an open floor facing north (offsets [x, y, z] from the root block; " +
+            "walk-in: floor cells players walk into the model without a cell there, up to how high, each with the part of it the model fills " +
+            "(x, z from the cell's corner, y from the floor); empty: cells its model doesn't fill):\n")
+        if (other.isNotEmpty()) out.append("Not floor furniture, left out: ${other.joinToString(", ") { it.id() }}\n")
+        var fine = 0
+        for ((id, model, rest) in subjects.sortedBy { it.first }) {
+            val (pose, footprint) = rest
+            val item = model?.let { Models.item(it) }
+            if (item == null || pose == null) { out.append("$id: model ${model ?: "unknown"} not found in the resource packs\n"); continue }
+            val baked = item.baked.transformed(org.joml.Matrix4d(pose).mul(item.fixed))
+            if (baked.solids.isEmpty()) { out.append("$id: its model has no elements\n"); continue }
+            val a = ModelChecks.audit(baked.solids, footprint)
+            if (a.walkIn.isEmpty() && a.empty.isEmpty()) { fine++; continue }
+            fun cells(l: List<Triple<Int, Int, Int>>) = l.joinToString(" ") { (x, y, z) -> "[$x, $y, $z]" }
+            out.append("$id: model ${Displays.describe(baked.min, baked.max)}, footprint ${cells(footprint.map { Triple(it.blockX, it.blockY, it.blockZ) }).ifEmpty { "none" }}")
+            if (a.walkIn.isNotEmpty()) out.append("; walk-in (up to ${"%.1f".format(a.reach)}): ${a.fill.joinToString(", ")}")
+            if (a.empty.isNotEmpty()) out.append("; empty ${cells(a.empty)}")
+            out.append("\n")
+        }
+        out.append(if (fine == subjects.size) "All ${subjects.size} fit their footprints." else "$fine more fit their footprints.")
+        return out.toString()
     }
 
     /** [t] for list_furniture's json, with its [poses] when asked. Main thread. */
@@ -784,7 +819,7 @@ object AssetTools {
         val box = Box(BlockVector3.at(f.x - 4, f.y - 2, f.z - 4), BlockVector3.at(f.x + 4, f.y + 4, f.z + 4))
         val grid = Grid.read(world, box)
         val shown = Displays.bake(Displays.read(world, box).filter { it.id == f.entity })
-        val report = Checks.run(grid, listOf(f), shown, setOf("furniture", "doors"), Checks.Options())
+        val report = Checks.run(grid, listOf(f), shown, setOf("furniture", "doors", "collision"), Checks.Options())
         val mine = report.issues.filter { it.check == "furniture" || it.text.contains(f.id) }
         val model = shown.firstOrNull()?.baked?.let { " (model ${Displays.describe(it.min, it.max)})" } ?: ""
         return model + mine.joinToString("") { "\n  ! ${it.text}" }

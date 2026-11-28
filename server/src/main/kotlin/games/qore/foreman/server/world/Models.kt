@@ -183,6 +183,13 @@ object Resources {
         return null
     }
 
+    /** The file at [path] that wins is a resource pack's (false: the vanilla client jar's, or none). */
+    fun fromPack(path: String): Boolean {
+        ensure()
+        for (i in sources.indices.reversed()) if (sources[i].read(path) != null) return sources[i].file != vanilla
+        return false
+    }
+
     /**
      * The files whose path matches [pattern] in every source (searched under [prefix]), each with whether a resource pack
      * has it (false: the vanilla client jar only).
@@ -257,13 +264,16 @@ class Quad(
     fun max() = Vector3d(origin).max(Vector3d(origin).add(edgeU)).max(Vector3d(origin).add(edgeV)).max(Vector3d(origin).add(edgeU).add(edgeV))
 }
 
-/** A model baked to quads in block units: blocks span 0..1, item models before their display transform too. */
-class Baked(val quads: List<Quad>) {
+/**
+ * A model baked to quads in block units: blocks span 0..1, item models before their display transform too. [solids]:
+ * the boxes of its elements, for what models fill (collisions, overlaps), empty for what wasn't baked from elements.
+ */
+class Baked(val quads: List<Quad>, val solids: List<Solid> = emptyList()) {
     val min: Vector3d = quads.fold(Vector3d(Double.MAX_VALUE)) { a, q -> a.min(q.min()) }
     val max: Vector3d = quads.fold(Vector3d(-Double.MAX_VALUE)) { a, q -> a.max(q.max()) }
     val empty get() = quads.isEmpty()
 
-    fun transformed(m: Matrix4d) = Baked(quads.map { it.transformed(m) })
+    fun transformed(m: Matrix4d) = Baked(quads.map { it.transformed(m) }, solids.map { it.transformed(m) })
 
     companion object {
         val EMPTY = Baked(emptyList())
@@ -277,14 +287,23 @@ object Models {
     private val models = ConcurrentHashMap<String, Model>()
     private val textures = ConcurrentHashMap<String, Texture>()
     private val blocks = ConcurrentHashMap<String, Baked>()
-    private val items = ConcurrentHashMap<String, ItemModel>()
+    private val definitions = ConcurrentHashMap<String, ItemDefinition>()
+    private val files = ConcurrentHashMap<String, ItemModel>()
+    /** Item models stacks show in several parts, by item and parts: the least recently used go past [MERGED_QUADS] quads. */
+    private val merged = LinkedHashMap<String, ItemModel>(64, 0.75f, true)
+    private var mergedQuads = 0
+    private const val MERGED_QUADS = 100_000
+    private val NOTHING = ItemModel(Baked.EMPTY, Matrix4d())
     @Volatile private var itemIds: Map<String, Boolean>? = null
     private val ITEM_DEFINITION = Regex("assets/([^/]+)/items/(.+)\\.json")
     /** Bumped on every reload: what was made from the sources before it isn't kept. */
     @Volatile private var generation = 0
 
     init {
-        Resources.onReload { generation++; models.clear(); textures.clear(); blocks.clear(); items.clear(); itemIds = null }
+        Resources.onReload {
+            generation++; models.clear(); textures.clear(); blocks.clear(); definitions.clear(); files.clear(); itemIds = null
+            synchronized(merged) { merged.clear(); mergedQuads = 0 }
+        }
     }
 
     /**
@@ -358,27 +377,31 @@ object Models {
     }
 
     /** Bakes a model's elements (0..16 model units) to block units, with its own element rotations. */
-    private fun bake(model: Model): List<Quad> {
+    private fun bake(model: Model): Baked {
         if (model.generated) return generated(model)
         val out = ArrayList<Quad>()
+        val solids = ArrayList<Solid>()
         model.elements?.forEach { e ->
             val el = e.asJsonObject
             val from = vec(el.getAsJsonArray("from"))
             val to = vec(el.getAsJsonArray("to"))
             val rotation = elementRotation(el.getAsJsonObject("rotation"))
             val shade = el.get("shade")?.asBoolean ?: true
+            val before = out.size
             el.getAsJsonObject("faces")?.entrySet()?.forEach { (dir, f) ->
                 val face = f.asJsonObject
                 val texture = face.get("texture")?.asString?.let { resolve(model, it) }
                 val quad = face(dir, from, to, face, texture) ?: return@forEach
                 out += if (rotation != null) quad.transformed(rotation) else quad
             }
+            // An element without faces shows nothing.
+            if (out.size > before) Solid.box(from, to).let { solids += if (rotation != null) it.transformed(rotation) else it }
         }
-        return out
+        return Baked(out, solids)
     }
 
     /** `builtin/generated` items: the layer textures as a 1/16 thick plate. */
-    private fun generated(model: Model): List<Quad> {
+    private fun generated(model: Model): Baked {
         val out = ArrayList<Quad>()
         for (i in 0..4) {
             val texture = model.textures["layer$i"]?.let { texture(it) } ?: continue
@@ -387,7 +410,7 @@ object Models {
             out += Quad(Vector3d(1.0, 1.0, z0), Vector3d(-1.0, 0.0, 0.0), Vector3d(0.0, -1.0, 0.0), Vector3d(0.0, 0.0, -1.0), doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 1.0), texture, i, true)
             out += Quad(Vector3d(0.0, 1.0, z1), Vector3d(1.0, 0.0, 0.0), Vector3d(0.0, -1.0, 0.0), Vector3d(0.0, 0.0, 1.0), doubleArrayOf(0.0, 0.0, 1.0, 0.0, 0.0, 1.0), texture, i, true)
         }
-        return out
+        return Baked(out, if (out.isEmpty()) emptyList() else listOf(Solid.box(Vector3d(0.0, 0.0, 7.5 / 16), Vector3d(1.0, 1.0, 8.5 / 16))))
     }
 
     private fun vec(a: JsonArray) = Vector3d(a[0].asDouble / 16, a[1].asDouble / 16, a[2].asDouble / 16)
@@ -468,7 +491,8 @@ object Models {
         val m = data.material
         if (m.isAir || Blocks.isLiquid(m) || m == Material.BARRIER || m == Material.LIGHT || m == Material.STRUCTURE_VOID) return Baked.EMPTY
         val id = data.asString.substringBefore('[')
-        val states = Resources.json(Resources.path(id, "blockstates", ".json")) ?: return fallback(data)
+        val statesPath = Resources.path(id, "blockstates", ".json")
+        val states = Resources.json(statesPath) ?: return fallback(data)
         val props = properties(data)
         val applied = ArrayList<JsonObject>()
         states.getAsJsonObject("variants")?.let { variants ->
@@ -479,19 +503,22 @@ object Models {
             if (p.getAsJsonObject("when")?.let { matchesWhen(it, props) } != false) applied += first(p.get("apply"))
         }
         val quads = ArrayList<Quad>()
+        val solids = ArrayList<Solid>()
         applied.forEach { a ->
             val model = model(a.get("model").asString) ?: return@forEach
             val x = a.get("x")?.asInt ?: 0
             val y = a.get("y")?.asInt ?: 0
-            val baked = bake(model)
-            if (x == 0 && y == 0) quads += baked
-            else {
+            var baked = bake(model)
+            if (x != 0 || y != 0) {
                 // The variant turns the model around the block center: x first, then y (clockwise seen from above).
-                val r = Matrix4d().translate(0.5, 0.5, 0.5).rotateY(-Math.toRadians(y.toDouble())).rotateX(-Math.toRadians(x.toDouble())).translate(-0.5, -0.5, -0.5)
-                baked.forEach { quads += it.transformed(r) }
+                baked = baked.transformed(Matrix4d().translate(0.5, 0.5, 0.5).rotateY(-Math.toRadians(y.toDouble())).rotateX(-Math.toRadians(x.toDouble())).translate(-0.5, -0.5, -0.5))
             }
+            quads += baked.quads
+            solids += baked.solids
         }
-        return if (quads.isEmpty()) fallback(data) else Baked(quads)
+        // A pack pointing a block at models without elements hides it (invisible collision); vanilla's are drawn in code.
+        if (quads.isEmpty() && applied.isNotEmpty() && Resources.fromPack(statesPath)) return Baked.EMPTY
+        return if (quads.isEmpty()) fallback(data) else Baked(quads, solids)
     }
 
     private fun first(e: JsonElement): JsonObject = if (e.isJsonArray) e.asJsonArray[0].asJsonObject else e.asJsonObject
@@ -502,7 +529,9 @@ object Models {
         val c = runCatching { data.mapColor }.getOrNull()?.takeIf { it.red + it.green + it.blue > 0 } ?: return Baked.EMPTY
         val color = (0xff shl 24) or (c.red shl 16) or (c.green shl 8) or c.blue
         val box = boxes[data.material] ?: doubleArrayOf(1.0 / 16, 0.0, 1.0 / 16, 15.0 / 16, 14.0 / 16, 15.0 / 16)
-        return Baked(cuboid(Vector3d(box[0], box[1], box[2]), Vector3d(box[3], box[4], box[5]), color))
+        val from = Vector3d(box[0], box[1], box[2])
+        val to = Vector3d(box[3], box[4], box[5])
+        return Baked(cuboid(from, to, color), listOf(Solid.box(from, to)))
     }
 
     private val boxes = mapOf(
@@ -525,18 +554,57 @@ object Models {
 
     // ---- Items ----------------------------------------------------------------------------------------------------
 
-    /** The model an item model id (`example:brown_sofa`, from the item's item_model) shows by default. */
-    fun item(id: String): ItemModel? = (if (':' in id) id else "minecraft:$id").let { key -> cached(items, key) {
-        val definition = Resources.json(Resources.path(key, "items", ".json"))?.getAsJsonObject("model")
-        val modelId = definition?.let { modelOf(it) } ?: key.substringBefore(':') + ":item/" + key.substringAfter(':')
-        modelFile(modelId)
-    } }
+    /**
+     * The model an item model id (`example:brown_sofa`, from the item's item_model) shows for a stack whose
+     * custom_model_data is [data] ([ItemDefinition]): empty when it shows nothing for it, null when its model isn't in
+     * the sources.
+     */
+    fun item(id: String, data: ModelData = ModelData.NONE): ItemModel? {
+        val key = if (':' in id) id else "minecraft:$id"
+        val parts = cached(definitions, key) { definition(key) }!!.pick(data)
+        if (parts.isEmpty()) return NOTHING
+        parts.singleOrNull()?.takeIf { it.local == null }?.let { return modelFile(it.id) }
+        val partsKey = parts.joinToString(",", "$key#") { it.number.toString() }
+        synchronized(merged) { merged[partsKey] }?.let { return it }
+        val since = generation
+        val made = parts.mapNotNull { p -> modelFile(p.id)?.let { p to it } }.takeIf { it.isNotEmpty() }?.let { merge(it) } ?: return null
+        if (since == generation) synchronized(merged) {
+            merged.put(partsKey, made)?.let { mergedQuads -= it.baked.quads.size }
+            mergedQuads += made.baked.quads.size
+            val eldest = merged.values.iterator()
+            while (mergedQuads > MERGED_QUADS && eldest.hasNext()) { mergedQuads -= eldest.next().baked.quads.size; eldest.remove() }
+        }
+        return made
+    }
+
+    /** [key]'s definition; without one, or one showing no model file (special renderers), `<ns>:item/<path>`. */
+    private fun definition(key: String): ItemDefinition =
+        (Resources.json(Resources.path(key, "items", ".json"))?.get("model") as? JsonObject)
+            ?.let { runCatching { ItemDefinition.read(it) }.getOrNull() }?.takeIf { it.shows }
+            ?: ItemDefinition.of(key.substringBefore(':') + ":item/" + key.substringAfter(':'))
+
+    /**
+     * One model of the [parts] a stack shows, each placed by its local transformation: in their item space when they
+     * share a fixed display transform (the usual case), else each with its own applied.
+     */
+    private fun merge(parts: List<Pair<ItemDefinition.Part, ItemModel>>): ItemModel {
+        val fixed = parts[0].second.fixed
+        val shared = parts.all { it.second.fixed == fixed }
+        val quads = ArrayList<Quad>()
+        val solids = ArrayList<Solid>()
+        for ((part, model) in parts) {
+            val m = if (shared) part.local else part.local?.let { Matrix4d(model.fixed).mul(it) } ?: model.fixed
+            val baked = m?.let { model.baked.transformed(it) } ?: model.baked
+            quads += baked.quads
+            solids += baked.solids
+        }
+        return ItemModel(Baked(quads, solids), if (shared) fixed else Matrix4d())
+    }
 
     /** A model file by id (`example:item/furniture/brown_sofa`), baked with its fixed display transform. */
-    fun modelFile(id: String): ItemModel? {
-        val model = model(id) ?: return null
-        return ItemModel(Baked(bake(model)), fixed(model.display["fixed"]))
-    }
+    fun modelFile(id: String): ItemModel? = (if (':' in id) id else "minecraft:$id").let { key -> cached(files, key) {
+        model(key)?.let { ItemModel(bake(it), fixed(it.display["fixed"])) }
+    } }
 
     /** Bakes a model JSON that is not in the sources (yet), with its fixed display transform. */
     fun fromJson(json: JsonObject): ItemModel {
@@ -546,22 +614,7 @@ object Models {
         val display = HashMap(parent?.display ?: emptyMap())
         json.getAsJsonObject("display")?.entrySet()?.forEach { (k, v) -> display[k] = v.asJsonObject }
         val model = Model(textures, json.getAsJsonArray("elements") ?: parent?.elements, display, false)
-        return ItemModel(Baked(bake(model)), fixed(display["fixed"]))
-    }
-
-    /** The first plain model an item model definition can show (cases of select/condition/range, composite parts). */
-    private fun modelOf(json: JsonObject): String? {
-        when (json.get("type")?.asString?.removePrefix("minecraft:")) {
-            "model" -> return json.get("model")?.asString
-            "composite" -> return json.getAsJsonArray("models")?.firstNotNullOfOrNull { modelOf(it.asJsonObject) }
-            "condition" -> return json.getAsJsonObject("on_false")?.let { modelOf(it) } ?: json.getAsJsonObject("on_true")?.let { modelOf(it) }
-            "select", "range_dispatch" -> {
-                json.getAsJsonObject("fallback")?.let { modelOf(it) }?.let { return it }
-                val cases = json.getAsJsonArray("cases") ?: json.getAsJsonArray("entries")
-                return cases?.firstNotNullOfOrNull { c -> c.asJsonObject.getAsJsonObject("model")?.let { modelOf(it) } }
-            }
-        }
-        return null
+        return ItemModel(bake(model), fixed(display["fixed"]))
     }
 
     /** ItemTransform: translate, rotate X then Y then Z (applied to the model in reverse), scale, around the center. */
