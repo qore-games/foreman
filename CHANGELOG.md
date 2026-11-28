@@ -5,6 +5,11 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
 
 ## [Unreleased]
 
+### Fixes (plugin)
+
+- A paste's record of the blocks it wrote frees its compressor's native memory at once instead of at the next garbage
+  collection (map rebuilds of thousands of pastes held it in the server's native heap).
+
 ### Building (mod and plugin)
 
 - **Copy and paste.** The selection tool copies the selection (++ctrl+c++) or cuts it (++ctrl+x++, one undo step) into

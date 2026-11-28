@@ -33,7 +33,13 @@ data class Written(val box: Box, val bits: BitSet) {
 
     fun encode(): String {
         val out = ByteArrayOutputStream()
-        DeflaterOutputStream(out, Deflater(Deflater.BEST_COMPRESSION)).use { it.write(bits.toByteArray()) }
+        // a stream given its own Deflater never ends it: its native zlib state would wait for a GC
+        val deflater = Deflater(Deflater.BEST_COMPRESSION)
+        try {
+            DeflaterOutputStream(out, deflater).use { it.write(bits.toByteArray()) }
+        } finally {
+            deflater.end()
+        }
         return Base64.getEncoder().encodeToString(out.toByteArray())
     }
 
