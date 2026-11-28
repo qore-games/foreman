@@ -10,6 +10,13 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
 - A paste's record of the blocks it wrote frees its compressor's native memory at once instead of at the next garbage
   collection (map rebuilds of thousands of pastes held it in the server's native heap).
 
+### Test players (plugin)
+
+- A test player has a setup put on them at every join and respawn: a game mode, flight, `safe` (no damage nor hunger,
+  the void sends them back to their start, no death screen) and where they start (`world`, `at`). `test_players` takes
+  it with `add` and a new `setup` action; names registered without one take `test-players.defaults`, so a launcher's
+  test clients join a build server ready to work. `add` without `elevated` no longer demotes a registered name.
+
 ### Building (mod and plugin)
 
 - **Copy and paste.** The selection tool copies the selection (++ctrl+c++) or cuts it (++ctrl+x++, one undo step) into

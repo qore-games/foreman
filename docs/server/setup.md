@@ -58,6 +58,9 @@ test-players:
   local-only: true
   # What an elevated test player gets besides every registered permission ("*" for plugins that check it as such).
   grant: ["*"]
+  # What a name registered without saying gets: elevated, gamemode, fly, safe, world, at (see Testing).
+  defaults:
+    elevated: false
 
 # World used when a tool call names none. Empty: the world of the first online player.
 default-world: ""

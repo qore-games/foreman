@@ -167,6 +167,17 @@ that answers from its own data only, ignoring Bukkit's permission attachments, l
 {"action": "demote", "names": ["Tester1"]}
 ```
 
+A test player also has a **setup**, put on them at every join and respawn, so a client started for a job is ready
+without setup calls: a game mode, flight, `safe` (no damage nor hunger; the void sends them back to their start instead
+of killing them; killed anyway, they skip the death screen) and where they start (`world`, and `at` in it). Give it
+with `add`, or change it with `setup` (those online get it at once). A name registered without one, as a launcher
+registers its test clients, takes the server's `test-players.defaults`: on a build server, every test client then joins
+elevated, in creative, flying and safe, where the work is.
+
+```json
+{"action": "setup", "names": ["Tester1"], "gamemode": "creative", "fly": true, "safe": true, "world": "world", "at": [0, 90, 0]}
+```
+
 `/foreman testplayer list | add <name> [elevated] | remove | elevate | demote <name>` does the same in game (changes
 need `foreman.admin`). They're kept in `plugins/Foreman/test-players.yml`. A name counts only when it connects from the
 server's own machine: on an offline-mode server anyone may join with any name (`test-players.local-only: false` for
@@ -178,6 +189,14 @@ test-players:
   local-only: true
   # What an elevated test player gets besides every registered permission.
   grant: ["*"]
+  # What a name registered without saying gets.
+  defaults:
+    elevated: true
+    gamemode: creative
+    fly: true
+    safe: true
+    world: world
+    at: [0, 90, 0]
 ```
 
 ## For the AI

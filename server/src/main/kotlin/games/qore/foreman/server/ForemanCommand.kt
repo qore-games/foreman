@@ -238,7 +238,7 @@ class ForemanCommand(private val plugin: Foreman) : TabExecutor {
             return Msg.error(sender, Component.text(if (name == null) "/foreman testplayer list | add <name> [elevated] | remove | elevate | demote <name>" else "This needs ${ServerTools.PERMISSION}"))
         }
         val done = when (action) {
-            "add" -> players.add(listOf(name!!), args.getOrNull(2) == "elevated")
+            "add" -> players.add(listOf(name!!), if (args.getOrNull(2) == "elevated") true else null)
             "remove" -> players.remove(listOf(name!!))
             "elevate" -> players.elevate(listOf(name!!), true)
             "demote" -> players.elevate(listOf(name!!), false)
