@@ -497,7 +497,8 @@ object DefectTools {
 
     /**
      * Removes the [fixable] findings' blocks (a double plant's other half with it), as one undo step: those still the
-     * class they were read as and outside areas others locked.
+     * class they were read as and outside areas others locked. A log is a log either way up: the table says upright, the
+     * grid read a sideways one as [Defects.LOG].
      */
     private fun fix(world: World, fixable: List<Finding>, frame: Frame): Fixed {
         val (table, _) = classes
@@ -511,7 +512,7 @@ object DefectTools {
             for ((p, kind) in targets) {
                 val data = world.getBlockData(p.x(), p.y(), p.z())
                 val i = frame.index(p.x(), p.y(), p.z())
-                if (i < 0 || table[data.material.ordinal] != frame.grid.cells[i] || Locks.locks(world.name, Box(p, p)) != null) { skipped++; continue }
+                if (i < 0 || !sameClass(table[data.material.ordinal], frame.grid.cells[i]) || Locks.locks(world.name, Box(p, p)) != null) { skipped++; continue }
                 session.setBlock(p, air)
                 removed.merge(kind, 1, Int::plus)
                 if (data is Bisected) {
@@ -524,6 +525,8 @@ object DefectTools {
             if (skipped > 0) "; $skipped skipped (changed since, or in an area someone locked)" else ""
         return Fixed(text, removed, skipped)
     }
+
+    private fun sameClass(now: Byte, read: Byte) = now == read || Defects.isLog(now) && Defects.isLog(read)
 
     // ---- JSON ---------------------------------------------------------------------------------------------------------
 
