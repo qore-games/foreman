@@ -36,7 +36,9 @@ import net.minecraft.core.Holder
 import net.minecraft.core.RegistryAccess
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.nbt.Tag
+import net.minecraft.network.chat.ClickEvent
 import net.minecraft.network.chat.Component
+import net.minecraft.network.chat.Style
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.RegistryOps
 import net.minecraft.server.ServerLinks
@@ -55,6 +57,7 @@ import kotlin.math.sqrt
 object ScreenTools {
     private val MOUSE_X = MouseHandler::class.java.getDeclaredField("xpos").apply { isAccessible = true }
     private val MOUSE_Y = MouseHandler::class.java.getDeclaredField("ypos").apply { isAccessible = true }
+    private val STYLE_CLICK = AbstractStringWidget::class.java.getDeclaredMethod("handleStyleClick", Style::class.java).apply { isAccessible = true }
 
     fun init() {
         ClientMcp.register(ClientTool(
@@ -100,17 +103,28 @@ object ScreenTools {
         ClientMcp.register(ClientTool(
             "client_click",
             "Clicks in the open screen like the mouse: on the widget whose text contains `label` (exact texts and controls " +
-                "first; `index` picks among several matches), or at `x`, `y` in GUI units (client_screen gives positions; a clickable part of a text is inside its " +
-                "widget). Then waits `wait_ms` (default 400) for the server's answer.",
+                "first; `index` picks among several matches), on a clickable part of a text whose words or action contain `part` " +
+                "(client_screen lists them: a dialog's text buttons, wherever its font draws them, even without the server's pack), " +
+                "or at `x`, `y` in GUI units (client_screen gives positions). Then waits `wait_ms` (default 400) for the server's answer.",
             ClientTools.schema("label" to "string: part of the widget's text (case-insensitive)", "index" to "integer: which match (default 0)",
+                "part" to "string: part of a clickable text's words or action (case-insensitive)",
                 "x" to "number: GUI x", "y" to "number: GUI y", "button" to "integer: 0 left (default), 1 right", "wait_ms" to "integer: default 400"),
             enabled = { it.allowCommands },
             group = "Screens",
         ) { _, args ->
             val label = args["label"].str()
-            if (label != null) Lean.awaitFrame()
+            val part = args["part"].str()
+            if (label != null || part != null) Lean.awaitFrame()
             val done = ClientTools.onClient {
                 val screen = screen()
+                if (part != null) {
+                    val matches = parts(screen).filter { it.text.contains(part, ignoreCase = true) || it.action.contains(part, ignoreCase = true) }
+                        .distinctBy { it.action }
+                    val found = matches.getOrNull(args["index"].int() ?: 0)
+                        ?: throw ToolFailure("No clickable part with \"$part\" (${matches.size} matches)\n" + describe())
+                    val handled = STYLE_CLICK.invoke(found.widget, found.style) as Boolean
+                    return@onClient "Clicked part \"${found.text}\" (${found.action})" + if (handled) "" else " (nothing took the click)"
+                }
                 val (x, y, what) = if (label != null) {
                     // Exact texts first, then controls before texts that merely mention the label
                     val matches = widgets(screen).filter { text(it).contains(label, ignoreCase = true) }
@@ -439,7 +453,52 @@ object ScreenTools {
                 if (w.isFocused) append(" focused")
                 append('\n')
             }
+            // A button drawn over several lines is several runs of one action: listed once, where it first shows
+            val parts = parts(screen).distinctBy { it.action }
+            if (parts.isNotEmpty()) {
+                append("Clickable parts of texts, in order (client_click part):\n")
+                parts.take(80).forEach { p -> append("  ${if (p.text.isEmpty()) "" else "\"${p.text.take(40)}\" "}-> ${p.action}\n") }
+                if (parts.size > 80) append("  ... ${parts.size - 80} more\n")
+            }
         }
+    }
+
+    /** A run of a text widget's text that one click event covers. */
+    private class TextPart(val widget: AbstractStringWidget, val style: Style, val text: String, val action: String)
+
+    /** The clickable runs of every text widget, in order (the runs one click event covers merged). */
+    private fun parts(screen: Screen): List<TextPart> {
+        val out = mutableListOf<TextPart>()
+        widgets(screen).filterIsInstance<AbstractStringWidget>().forEach { widget ->
+            var style: Style? = null
+            val text = StringBuilder()
+            fun flush() {
+                val s = style ?: return
+                out += TextPart(widget, s, text.toString().trim(), action(s.clickEvent!!))
+                style = null
+                text.setLength(0)
+            }
+            widget.message.visit<Unit>({ runStyle, run ->
+                val click = runStyle.clickEvent
+                if (click == null) flush()
+                else {
+                    if (style?.clickEvent != click) flush()
+                    if (style == null) style = runStyle
+                    text.append(run)
+                }
+                Optional.empty()
+            }, Style.EMPTY)
+            flush()
+        }
+        return out
+    }
+
+    private fun action(click: ClickEvent): String = when (click) {
+        is ClickEvent.Custom -> "custom ${click.id()} ${click.payload().map { it.toString() }.orElse("")}"
+        is ClickEvent.RunCommand -> "run /${click.command()}"
+        is ClickEvent.SuggestCommand -> "suggest /${click.command()}"
+        is ClickEvent.OpenUrl -> "url ${click.uri()}"
+        else -> click.toString()
     }
 
     /** Scrolls the scroll areas holding [widget] until it is inside them (a dialog's body scrolls). */

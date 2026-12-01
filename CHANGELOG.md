@@ -187,6 +187,10 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
 
 ### Client (Fabric mod, any server)
 
+- **Clickable parts of texts.** `client_screen` lists the clickable runs of the open screen's texts (a dialog's
+  buttons written in a server's fonts: their words and click action, each action once, in order), and `client_click`
+  `part` clicks one by its words or action, as the mouse would, wherever its font draws it: menus drawn in text work
+  without the server's resource pack (a test client that skipped it sees only boxes).
 - **Panels and relations** in the world objects tool, for plugins giving panels (`ForemanPanels`): N with nothing
   selected opens the panel of what you aim at (an entity, a display, a block or a world object) beside the world, live as its plugin
   changes it, its fields sent as you leave them (target fields picked in the world), its buttons and lists' buttons
