@@ -18,6 +18,7 @@ import games.qore.foreman.api.ForemanTool
 import games.qore.foreman.server.Foreman
 import games.qore.foreman.server.api.RegionCopyEvent
 import games.qore.foreman.server.mcp.Args
+import games.qore.foreman.server.mcp.Call
 import games.qore.foreman.server.mcp.Caller
 import games.qore.foreman.server.mcp.SchemaBuilder
 import games.qore.foreman.server.mcp.Tool
@@ -30,6 +31,7 @@ import games.qore.foreman.server.world.ChunkBlockData
 import games.qore.foreman.server.world.EditScope
 import games.qore.foreman.server.world.Edits
 import games.qore.foreman.server.world.Furniture
+import games.qore.foreman.server.world.History
 import games.qore.foreman.server.world.Locks
 import games.qore.foreman.server.world.Nature
 import games.qore.foreman.server.world.Placement
@@ -117,29 +119,34 @@ object EditTools {
 
         Tool(
             ForemanTool.UNDO,
-            "Undoes your last changes (blocks, furniture and displays), newest first: each player has their own history, " +
-                "the console and the server's token share one. Refuses a change that someone else changed over since (a " +
-                "later change of theirs overlaps its box), naming who and what, as undoing it would wipe their work: " +
-                "force undoes it anyway. history lists the changes.",
+            "Undoes changes (blocks, furniture and displays). With changes: those alone, by id (every call that changes " +
+                "the world ends with its change id; history lists them), whatever others did elsewhere since: the safe way " +
+                "when other agents work on the server. Without: your history's last changes, newest first (each player has " +
+                "their own; agents sharing a token or a connection share one unless each gives actor). Refuses a change that " +
+                "a later change overlaps (with ids: anyone's, yours too; without: another history's), naming it, as undoing " +
+                "it would wipe that work: force undoes it anyway.",
             schema {
-                int("count", "How many changes to undo (default 1)", required = false)
-                bool("force", "Undo even what someone else changed over since (default false)", required = false)
-                string("player", "Undo this player's changes instead of yours (`console`: the console's): needs foreman.admin", required = false)
+                array("changes", SchemaBuilder.type("integer"), "Ids of the changes to undo (#41 → 41), from the results of the calls that made them or from history; others' need foreman.admin", required = false)
+                int("count", "Without changes: how many of your last changes to undo (default 1)", required = false)
+                bool("force", "Undo even what a later change overlaps (default false)", required = false)
+                string("player", "Without changes: undo this history instead of yours: a player, `console`, or an actor (`console/roof-builder`); needs foreman.admin", required = false)
+                prop("actor", Call.SCHEMA.deepCopy(), "Your agent name, as you give it to your edits: undo takes back your own history's changes", required = false)
             },
             modifies = true,
         ) { args -> undo(args) },
 
         Tool(
             ForemanTool.HISTORY,
-            "Lists recent changes, newest first: when, who, label, world, box and blocks. Yours, the order undo takes " +
-                "them back in; everyone's with foreman.admin or the server's token. Read it before undo, or to see who " +
-                "built what around.",
+            "Lists recent changes, newest first: id (#41, for undo {changes}), when, who (a player, `console`, or an " +
+                "actor: `console/roof-builder`), label, world, box and blocks. Yours, the order undo takes them back in; " +
+                "everyone's with foreman.admin or the server's token. Read it before undo, or to see who built what around.",
             schema {
-                string("player", "Only this player's changes (`console`: the console's); others' need foreman.admin", required = false)
-                enum("format", listOf("text", "json"), "json, for programs: {everyone (whether you may read everyone's), total, changes: [{order, time, by, mine, label, world, dim, blocks, box?: [x1, y1, z1, x2, y2, z2], undo?: the undo count that takes it back, on yours}]}", required = false)
+                string("player", "Only this history's changes: a player, `console`, an actor (`console/roof-builder`); others' need foreman.admin", required = false)
+                prop("actor", Call.SCHEMA.deepCopy(), "Your agent name, as you give it to your edits: lists your own history", required = false)
+                enum("format", listOf("text", "json"), "json, for programs: {everyone (whether you may read everyone's), total, changes: [{id, order, time, by, mine, label, world, dim, blocks, box?: [x1, y1, z1, x2, y2, z2], undo?: the undo count that takes it back, on yours}]}", required = false)
             },
         ) { args ->
-            val viewer = args.caller ?: Caller.CONSOLE
+            val viewer = History(args.caller ?: Caller.CONSOLE, args.call?.history)
             val admin = ServerTools.isAdmin(args.caller)
             if (args.string("format", "text") == "json") ToolResult.text(historyJson(viewer, admin, args.string("player", null)).toString())
             else ToolResult.text(history(viewer, admin, args.string("player", null)))
@@ -147,47 +154,76 @@ object EditTools {
     )
 
     private fun undo(args: Args): ToolResult {
-        val own = args.caller ?: Caller.CONSOLE
-        val name = args.string("player", null)
-        val author = if (name == null || name.equals(own.name, true)) own else {
-            ServerTools.admin(args)
-            Edits.author(name) ?: throw ToolError("$name has no changes to undo")
+        val own = History(args.caller ?: Caller.CONSOLE, args.call?.history)
+        // By id: never a plain undo when ids were given and can't be read.
+        val given = args.json.get("changes")?.takeUnless { it.isJsonNull } ?: args.json.get("change")?.takeUnless { it.isJsonNull }
+        if (given != null) {
+            val ids = (if (given.isJsonArray) given.asJsonArray.toList() else listOf(given)).map { e ->
+                (if (e.isJsonPrimitive) e.asString.trim().removePrefix("#").toLongOrNull() else null) ?: throw ToolError("Change ids are numbers (#41: 41), got $e")
+            }
+            if (ids.isEmpty()) throw ToolError("changes is empty: give the ids of the changes to undo")
+            return undoChanges(args, own, ids)
         }
-        val undone = Edits.undo(author, args.int("count", 1), args.bool("force", false))
+        val name = args.string("player", null)
+        val history = if (name == null || name.equals(own.name, true)) own else {
+            ServerTools.admin(args)
+            Edits.history(name) ?: throw ToolError("$name has no changes to undo")
+        }
+        val undone = Edits.undo(history, args.int("count", 1), args.bool("force", false))
+        // The server's token without an actor: every agent on this connection records into this history.
+        val shared = if (args.caller == null && args.call?.actor == null && undone.changes.isNotEmpty())
+            "Your history is shared by every agent of this connection that gives no actor: to take back only your own " +
+                "work, undo {changes} with the ids your calls returned, or give actor on every call."
+        else null
+        return outcome(undone, if (history != own) " for ${history.name}" else "", shared)
+    }
+
+    /** Undoes the changes [ids] alone: [own]'s, others' with foreman.admin. */
+    private fun undoChanges(args: Args, own: History, ids: List<Long>): ToolResult {
+        if (args.has("count") || args.has("player")) throw ToolError("Give changes, or count and player, not both")
+        val changes = ids.map { id ->
+            Edits.find(id) ?: throw ToolError("No change #$id to undo: undone already, or out of the history (each keeps its last 50 changes; a restart clears them)")
+        }
+        if (changes.any { it.author.id != own.caller.id }) ServerTools.admin(args)
+        return outcome(Edits.undo(changes, args.bool("force", false)), "", null)
+    }
+
+    private fun outcome(undone: Edits.Undone, whose: String, note: String?): ToolResult {
         val text = listOfNotNull(
             undone.labels.takeIf { it.isNotEmpty() }?.let { "Undid: " + it.joinToString(", ") },
             undone.refusal("call undo with force: true"),
+            note,
         ).joinToString("\n")
         return when {
-            text.isEmpty() -> ToolResult.text("Nothing to undo" + if (author != own) " for ${author.name}" else "")
-            undone.labels.isEmpty() -> ToolResult.error(text)
+            text.isEmpty() -> ToolResult.text("Nothing to undo$whose")
+            undone.changes.isEmpty() -> ToolResult.error(text)
             else -> ToolResult.text(text)
         }
     }
 
     private const val HISTORY_SHOWN = 30
 
-    /** The changes [viewer] may read, newest first: [name]'s (their own without one), everyone's for an [admin] without one. */
-    fun history(viewer: Caller, admin: Boolean, name: String?): String {
-        val author = when {
+    /** The changes [viewer] may read, newest first: [name]'s (its own without one), everyone's for an [admin] without one. */
+    fun history(viewer: History, admin: Boolean, name: String?): String {
+        val history = when {
             name != null && !name.equals(viewer.name, true) ->
                 if (!admin) throw ToolError("Others' changes need ${ServerTools.PERMISSION}")
-                else Edits.author(name) ?: return "No changes by $name"
+                else Edits.history(name) ?: return "No changes by $name"
             name == null && admin -> null
             else -> viewer
         }
-        val changes = author?.let(Edits::of) ?: Edits.recent
-        if (changes.isEmpty()) return "No changes" + (author?.let { " by ${it.name}" } ?: "")
+        val changes = history?.let(Edits::of) ?: Edits.recent
+        if (changes.isEmpty()) return "No changes" + (history?.let { " by ${it.name}" } ?: "")
         val shown = changes.take(HISTORY_SHOWN).also(Edits::await)
-        return "${changes.size} change${if (changes.size == 1) "" else "s"} " + (author?.let { "by ${it.name}" } ?: "by everyone") + ", newest first" + (if (author != null) " (undo takes them back in this order)" else "") + ":\n" +
+        return "${changes.size} change${if (changes.size == 1) "" else "s"} " + (history?.let { "by ${it.name}" } ?: "by everyone") + ", newest first" + (if (history != null) " (undo takes them back in this order; undo {changes: [id]} one alone)" else " (undo {changes: [id]} takes one back alone)") + ":\n" +
             shown.joinToString("\n") { "  " + Edits.describe(it) } + if (changes.size > shown.size) "\n  … ${changes.size - shown.size} older" else ""
     }
 
     /** [history] for programs (the mod's History page): the changes [viewer] may read, newest first, as JSON. */
-    fun historyJson(viewer: Caller, admin: Boolean, name: String?): JsonObject {
+    fun historyJson(viewer: History, admin: Boolean, name: String?): JsonObject {
         val changes = when {
             name != null && !name.equals(viewer.name, true) ->
-                if (!admin) throw ToolError("Others' changes need ${ServerTools.PERMISSION}") else Edits.author(name)?.let(Edits::of).orEmpty()
+                if (!admin) throw ToolError("Others' changes need ${ServerTools.PERMISSION}") else Edits.history(name)?.let(Edits::of).orEmpty()
             name == null && admin -> Edits.recent
             else -> Edits.of(viewer)
         }
@@ -200,10 +236,11 @@ object EditTools {
             add("changes", JsonArray().apply {
                 shown.forEach { c ->
                     add(JsonObject().apply {
+                        addProperty("id", c.id)
                         addProperty("order", c.order)
                         addProperty("time", c.time)
-                        addProperty("by", c.author.name)
-                        addProperty("mine", c.author.id == viewer.id)
+                        addProperty("by", c.history.name)
+                        addProperty("mine", c.history == viewer)
                         addProperty("label", c.label)
                         addProperty("world", c.world.name)
                         addProperty("dim", c.world.key.toString())

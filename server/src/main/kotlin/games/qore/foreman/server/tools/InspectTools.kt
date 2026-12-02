@@ -17,6 +17,7 @@ import games.qore.foreman.server.world.Area
 import games.qore.foreman.server.world.Blocks
 import games.qore.foreman.server.world.Box
 import games.qore.foreman.server.world.Edits
+import games.qore.foreman.server.world.History
 import games.qore.foreman.server.world.Furniture
 import games.qore.foreman.server.world.Locks
 import games.qore.foreman.server.world.Renderer
@@ -230,10 +231,10 @@ object InspectTools {
         val limits = plugin.limits
         out.appendLine("\nLimits: ${limits.maxEditBlocks} blocks per edit, ${limits.maxReadBlocks} per read_blocks, ${limits.maxRenderBlocks} per render")
 
-        val own = Edits.of(caller)
+        val own = Edits.of(History(caller, Caller.call()?.history))
         if (own.isNotEmpty()) {
-            out.appendLine("\nYour recent changes (newest first, undo takes them back in this order):")
-            own.take(8).forEach { out.appendLine("  ${it.label} (${it.blocks} blocks)") }
+            out.appendLine("\nYour recent changes (newest first, undo takes them back in this order; undo {changes: [id]} one alone):")
+            own.take(8).forEach { out.appendLine("  #${it.id} ${it.label} (${it.blocks} blocks)") }
         }
         val others = Edits.recent.size - own.size
         if (others > 0) out.appendLine("And $others changes by others (undo leaves them alone)")

@@ -251,7 +251,8 @@ this themselves; it's here for scripts and launchers that speak it by hand.
 | `/foreman unmark <name>`, `/foreman marks` | Remove an area, list them |
 | `/foreman tag <name> <tag…>`, `/foreman untag <name> <tag…>` | Add tags to an area, remove some (`asset` makes it an [asset](assets.md#assets-from-areas)) |
 | `/foreman lock <area>`, `/foreman unlock <area> [force]` | Lock an area to you: others' Foreman edits inside it are refused until you unlock it; `force` unlocks someone else's (`foreman.admin`). [Locks](world-context.md#locks) |
-| `/foreman undo [count] [player] [force]` | Revert your last changes; another player's with `foreman.admin`; `force` even when someone else changed the place since ([undo](world-tools.md#undo)) |
+| `/foreman undo [count] [player] [force]` | Revert your last changes; another history's with `foreman.admin`; `force` even when someone else changed the place since ([undo](world-tools.md#undo)) |
+| `/foreman undo #<id>… [force]` | Revert those changes alone (`history` gives their ids); others' with `foreman.admin` |
 | `/foreman history [player]` | The recent changes: your own, everyone's or a player's with `foreman.admin` |
 | `/foreman asset save <name> [tags…]` | Save your WorldEdit selection to the schematic library |
 | `/foreman model spawn <model> [scale]` | Spawn a resource pack model on the block face you look at, facing you ([displays and models](displays.md#spawning-models)) |

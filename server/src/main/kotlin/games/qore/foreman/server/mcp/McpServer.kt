@@ -46,7 +46,8 @@ class McpServer(
     private val streams = EventStreams()
 
     /**
-     * Sessions by id, given at `initialize`, with whom they belong to (null: the server's token). Kept in memory only:
+     * Sessions by id, given at `initialize`, with whom they belong to (null: the server's token) and, for the server's
+     * token, their name: each keeps its own undo history ([Call.session]). Kept in memory only:
      * after a restart, or past [MAX_SESSIONS] (the least recently used, with its stream), clients are told theirs is
      * gone (404) and start again, listing the tools again.
      */
@@ -63,7 +64,7 @@ class McpServer(
     }
     private val listChanged = Debounce(timer, LIST_CHANGED_QUIET_MS, LIST_CHANGED_MAX_MS) { streams.broadcast(LIST_CHANGED) }
 
-    private class Session(val owner: UUID?)
+    private class Session(val owner: UUID?, val name: String?)
 
     /** The port it listens on, once started: [configuredPort], or another one when that was taken. */
     val port: Int get() = server.address.port
@@ -138,7 +139,7 @@ class McpServer(
             val session = exchange.requestHeaders.getFirst("Mcp-Session-Id")
             if (session != null && sessions[session]?.let { it.owner == caller?.id } != true) return respond(exchange, 404, NO_SESSION)
             when (exchange.requestMethod) {
-                "POST" -> post(exchange, caller, if (editor != null) "mod" else "http")
+                "POST" -> post(exchange, caller, if (editor != null) "mod" else "http", session?.let { sessions[it]?.name })
                 "GET" -> streaming = stream(exchange, session)
                 "DELETE" -> {
                     if (session != null) {
@@ -154,7 +155,7 @@ class McpServer(
         }
     }
 
-    private fun post(exchange: HttpExchange, caller: Caller?, via: String) {
+    private fun post(exchange: HttpExchange, caller: Caller?, via: String, session: String?) {
         if (exchange.requestHeaders.getFirst("Content-Type")?.startsWith("application/json") != true) {
             return respond(exchange, 415, null)
         }
@@ -170,14 +171,16 @@ class McpServer(
         }
 
         val response: JsonElement? = if (body.isJsonArray) {
-            JsonArray().apply { body.asJsonArray.mapNotNull { dispatcher.dispatch(it.asJsonObject, caller, via) }.forEach { add(it) } }
+            JsonArray().apply { body.asJsonArray.mapNotNull { dispatcher.dispatch(it.asJsonObject, caller, via, session) }.forEach { add(it) } }
                 .takeIf { it.size() > 0 }
         } else {
-            dispatcher.dispatch(body.asJsonObject, caller, via)
+            dispatcher.dispatch(body.asJsonObject, caller, via, session)
         }
         if ((body as? JsonObject)?.get("method")?.takeIf { it.isJsonPrimitive }?.asString == "initialize") {
             val id = Secrets.token("")
-            sessions[id] = Session(caller?.id)
+            // Players' sessions share their history (their AI acts as them); the server token's are apart.
+            val client = runCatching { (body as JsonObject).getAsJsonObject("params").getAsJsonObject("clientInfo").get("name").asString }.getOrNull()
+            sessions[id] = Session(caller?.id, if (caller == null) Call.sessionName(client, id) else null)
             exchange.responseHeaders.add("Mcp-Session-Id", id)
         }
 

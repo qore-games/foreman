@@ -16,6 +16,7 @@ import com.sk89q.worldedit.function.pattern.Pattern
 import com.sk89q.worldedit.math.BlockVector3
 import com.sk89q.worldedit.regions.CuboidRegion
 import games.qore.foreman.server.Foreman
+import games.qore.foreman.server.mcp.Call
 import games.qore.foreman.server.mcp.Caller
 import games.qore.foreman.server.mcp.ToolError
 import org.bukkit.Bukkit
@@ -25,11 +26,35 @@ import java.util.ArrayDeque
 import java.util.UUID
 
 /**
+ * An undo history: a [caller]'s own, or that of an [actor] working with the caller's token (an AI agent that named
+ * itself, an MCP session of the server's token: [Call.history]). Actors are told apart by name, whatever its case.
+ */
+class History(val caller: Caller, actor: String? = null) {
+    val actor = actor?.takeIf { it.isNotBlank() }
+
+    /** `console`, `Alex`, or with an actor `console/roof-builder`. */
+    val name: String get() = actor?.let { "${caller.name}/$it" } ?: caller.name
+
+    override fun equals(other: Any?) = other is History && other.caller.id == caller.id && other.actor.equals(actor, ignoreCase = true)
+
+    override fun hashCode() = 31 * caller.id.hashCode() + (actor?.lowercase()?.hashCode() ?: 0)
+
+    override fun toString() = name
+
+    companion object {
+        /** The history the code on this thread records into: its caller's (the console's), its tool call's actor's. */
+        fun current() = History(Caller.current() ?: Caller.CONSOLE, Caller.call()?.history)
+    }
+}
+
+/**
  * One AI change, undone as a whole: FAWE edit sessions (several when it was flushed midway), snapshots of boxes changed
  * by WorldEdit commands ([restores]), entities spawned and/or furniture placed and removed. Made by [author]: the player
- * the tool or command runs for, else the console (the server's token too).
+ * the tool or command runs for, else the console (the server's token too), in the tool call [call], whose actor's
+ * [history] it goes into.
  */
-class Change(var label: String, val world: World, val author: Caller = Caller.current() ?: Caller.CONSOLE) {
+class Change(var label: String, val world: World, val author: Caller = Caller.current() ?: Caller.CONSOLE, private val call: Call? = Caller.call()) {
+    val history = History(author, call?.history)
     val sessions = mutableListOf<EditSession>()
     /** Put back on undo, newest first: what [Edits.snapshot] saved before a WorldEdit command ran. */
     val restores = mutableListOf<Runnable>()
@@ -43,9 +68,16 @@ class Change(var label: String, val world: World, val author: Caller = Caller.cu
     val linked = mutableListOf<Change>()
     var blocks = 0
     val time = System.currentTimeMillis()
-    /** Its place in the order changes were recorded, everyone's. */
+    /** Its place in the order changes were recorded, everyone's: its id, `#order` (0 until then). */
     var order = 0L
         internal set
+    val id get() = order
+
+    /** Tells its tool call that it is an undo step ([recorded]: true), or no longer one (joined into another, reverted). */
+    internal fun told(recorded: Boolean) {
+        val ids = call?.recorded ?: return
+        if (recorded) ids += order else ids -= order
+    }
     private val touched = mutableListOf<Box>()
 
     /** Counts [box] as acted on, for what [box] covers: blocks changed outside its sessions, entities moved or removed. */
@@ -109,8 +141,8 @@ class EditScope(val world: World, val change: Change) {
 }
 
 object Edits {
-    /** Each author's changes, newest first, by [Caller.id]: every player's own, one for the console and the server's token. */
-    private val histories = HashMap<UUID, ArrayDeque<Change>>()
+    /** The histories' changes, newest first: every player's own, the console's (the server's token's too), each actor's. */
+    private val histories = HashMap<History, ArrayDeque<Change>>()
     private const val HISTORY_SIZE = 50
     /** At most this many snapshot blocks in all the histories: the oldest changes, anyone's, can't be undone beyond it. */
     private const val SNAPSHOT_BUDGET = 8_000_000L
@@ -119,16 +151,26 @@ object Edits {
     /** Everyone's changes, newest first. */
     val recent: List<Change> get() = synchronized(histories) { histories.values.flatten() }.sortedByDescending { it.order }
 
-    /** [author]'s changes, newest first: what their undo takes back, in this order. */
-    fun of(author: Caller): List<Change> = synchronized(histories) { histories[author.id]?.toList().orEmpty() }
+    /** [history]'s changes, newest first: what its undo takes back, in this order. */
+    fun of(history: History): List<Change> = synchronized(histories) { histories[history]?.toList().orEmpty() }
 
-    /** The author named [name] among those with changes (`console`: the console's history), else null. */
-    fun author(name: String): Caller? =
-        if (name.equals(Caller.CONSOLE.name, true)) Caller.CONSOLE
-        else synchronized(histories) { histories.values.mapNotNull { it.peekFirst()?.author } }.firstOrNull { it.name.equals(name, true) }
+    /**
+     * The history named [name] among those with changes: a player's name, `console` (the console's own), an actor's
+     * with its caller's (`console/roof-builder`) or alone (`roof-builder`), else null.
+     */
+    fun history(name: String): History? {
+        if (name.equals(Caller.CONSOLE.name, true)) return History(Caller.CONSOLE)
+        val all = synchronized(histories) { histories.keys.toList() }
+        return all.firstOrNull { it.name.equals(name, true) } ?: all.firstOrNull { it.actor.equals(name, true) }
+    }
 
-    /** The names of the authors with changes, for completion. */
-    fun authors(): List<String> = synchronized(histories) { histories.values.mapNotNull { it.peekFirst()?.author?.name } }
+    /** The names of the histories with changes, for completion. */
+    fun names(): List<String> = synchronized(histories) { histories.keys.map { it.name } }
+
+    /** The undo step that is change [id] or holds it ([Change.linked]), while a history holds it, else null. */
+    fun find(id: Long): Change? = synchronized(histories) {
+        histories.values.firstNotNullOfOrNull { h -> h.firstOrNull { c -> c.order == id || c.linked.any { it.order == id } } }
+    }
 
     /** Runs [block] in a new edit session on the main thread and records it for undo. Returns its result. */
     fun <T> edit(world: World, label: String, block: (EditSession, Change) -> T): Pair<T, Change> =
@@ -166,13 +208,14 @@ object Edits {
         head.label = label
         val rest = changes.filter { it !== head }
         synchronized(histories) {
-            changes.forEach { c -> histories[c.author.id]?.remove(c) }
+            changes.forEach { c -> histories[c.history]?.remove(c) }
             histories.values.removeIf { it.isEmpty() }
         }
         rest.sortedBy { it.order }.forEach { c ->
             head.linked += c
             head.linked += c.linked
             head.blocks += c.blocks
+            c.told(recorded = false)
         }
         record(head)
         return head
@@ -180,10 +223,7 @@ object Edits {
 
     /** Takes [change] back at once, out of its author's history: a change refused once made ([Locks.verify]). */
     fun revert(change: Change) = Sync.main {
-        synchronized(histories) {
-            histories[change.author.id]?.remove(change)
-            histories.values.removeIf { it.isEmpty() }
-        }
+        remove(change)
         rollback(change)
         Furniture.undo(change)
     }
@@ -267,41 +307,78 @@ object Edits {
     fun record(change: Change) {
         synchronized(histories) {
             if (change.order == 0L) change.order = ++recorded
-            val history = histories.getOrPut(change.author.id) { ArrayDeque() }
+            val history = histories.getOrPut(change.history) { ArrayDeque() }
             history.push(change)
             if (history.size > HISTORY_SIZE) history.removeLast()
             var snapshots = histories.values.sumOf { h -> h.sumOf { it.snapshotBlocks } }
             while (snapshots > SNAPSHOT_BUDGET) {
                 val oldest = histories.values.mapNotNull { it.peekLast() }.filter { it !== change }.minByOrNull { it.order } ?: break
-                histories[oldest.author.id]?.removeLast()
+                histories[oldest.history]?.removeLast()
                 snapshots -= oldest.snapshotBlocks
             }
             histories.values.removeIf { it.isEmpty() }
         }
+        change.told(recorded = true)
+    }
+
+    /** Takes [change] out of its history (undone, reverted). */
+    private fun remove(change: Change) {
+        synchronized(histories) {
+            histories[change.history]?.remove(change)
+            histories.values.removeIf { it.isEmpty() }
+        }
+        change.told(recorded = false)
     }
 
     /** Gives [change] its place in the order changes are made, unrecorded: a part of a step [join] records. */
     private fun ordered(change: Change) = synchronized(histories) { change.order = ++recorded }
 
-    /** What an undo did: the labels undone, newest first, and the change it [stopped] at, which later changes [by] others overlap. */
-    class Undone(val labels: List<String>, val stopped: Change? = null, val by: List<Change> = emptyList(), val locked: Area? = null) {
+    /** What an undo did: the changes undone, newest first, and the change it [stopped] at, which later changes [by] overlap or an area [locked] holds. */
+    class Undone(val changes: List<Change>, val stopped: Change? = null, val by: List<Change> = emptyList(), val locked: Area? = null) {
+        /** `#41 roof trim`, newest first. */
+        val labels get() = changes.map { "#${it.id} ${it.label}" }
+
         /** Why it stopped, naming who changed what since or who locked it; [force]: how to undo it anyway. */
         fun refusal(force: String): String? = stopped?.let { c ->
-            if (locked != null) return "\"${c.label}\" was not undone: ${Locks.refusal(locked)}"
-            "\"${c.label}\" (${c.box?.describe()}) was not undone: " +
-                by.take(3).joinToString("; ") { "${it.author.name} changed it since with \"${it.label}\" ${ago(it.time)} (${it.box?.describe()})" } +
+            if (locked != null) return "#${c.id} \"${c.label}\" was not undone: ${Locks.refusal(locked)}"
+            "#${c.id} \"${c.label}\" (${c.box?.describe()}) was not undone: " +
+                by.take(3).joinToString("; ") { "${it.history.name} changed it since with #${it.id} \"${it.label}\" ${ago(it.time)} (${it.box?.describe()})" } +
                 (if (by.size > 3) "; and ${by.size - 3} more changes" else "") + ". Undoing it would wipe that work: $force to undo it anyway."
         }
     }
 
     /**
-     * Undoes [author]'s last [count] changes, newest first. Stops at one that a later change by someone else overlaps
-     * (blocks or entities in its box), which undoing would wipe, unless [force].
+     * Undoes [history]'s last [count] changes, newest first. Stops at one that a later change of another history (another
+     * player, another actor) overlaps (blocks or entities in its box), which undoing would wipe, unless [force].
      */
-    fun undo(author: Caller, count: Int, force: Boolean): Undone {
-        val mine = of(author).take(count)
-        mine.minOfOrNull { it.order }?.let { from -> await(recent.filter { it.order >= from }) }
-        return Sync.main { undoNow(author, count, force) }
+    fun undo(history: History, count: Int, force: Boolean): Undone {
+        of(history).take(count).minOfOrNull { it.order }?.let { from -> await(recent.filter { it.order >= from }) }
+        return Sync.main {
+            val undone = mutableListOf<Change>()
+            repeat(count) {
+                val change = of(history).firstOrNull() ?: return@main Undone(undone)
+                takeBack(change, undone, if (force) emptyList() else blockers(change) { it.history != history })?.let { return@main it }
+            }
+            Undone(undone)
+        }
+    }
+
+    /**
+     * Undoes [changes] (undo steps: [find]), newest first, whoever made them. Stops at one that a later change, anyone's,
+     * overlaps, unless [force]: by id, an agent takes back its own work alone, even in a history others share.
+     */
+    fun undo(changes: List<Change>, force: Boolean): Undone {
+        val steps = changes.distinct().sortedByDescending { it.order }
+        steps.minOfOrNull { it.order }?.let { from -> await(recent.filter { it.order >= from }) }
+        return Sync.main {
+            val undone = mutableListOf<Change>()
+            for (change in steps) {
+                // Those undone first are out of the histories: only later changes not asked for stop it.
+                if (find(change.order) !== change) continue
+                takeBack(change, undone, if (force) emptyList() else blockers(change) { true })?.let { return@main it }
+            }
+            Undone(undone)
+        }
     }
 
     /** Waits, off the main thread and 2 s at most, until FAWE has [Change.written] the histories of [changes], so their boxes are known. */
@@ -312,37 +389,38 @@ object Edits {
         while (all.any { !it.written } && System.currentTimeMillis() < until) Thread.sleep(10)
     }
 
-    private fun undoNow(author: Caller, count: Int, force: Boolean): Undone {
-        val undone = mutableListOf<String>()
-        repeat(count) {
-            val change = synchronized(histories) { histories[author.id]?.peekFirst() } ?: return Undone(undone)
-            val steps = change.linked.asReversed() + change
-            if (!force) steps.flatMap { overlapping(it, change) }.distinct().takeIf { it.isNotEmpty() }?.let { return Undone(undone, change, it) }
-            steps.firstNotNullOfOrNull { c -> c.box?.let { Locks.locks(c.world.name, it) } }?.let { return Undone(undone, change, locked = it) }
-            synchronized(histories) {
-                histories[author.id]?.remove(change)
-                histories.values.removeIf { it.isEmpty() }
-            }
-            steps.forEach {
-                rollback(it)
-                Furniture.undo(it)
-            }
-            undone += change.label
+    /**
+     * Undoes the step [change] and adds it to [undone], unless [blockers] stop it or a lock holds it: then the refusal.
+     * Main thread.
+     */
+    private fun takeBack(change: Change, undone: MutableList<Change>, blockers: List<Change>): Undone? {
+        if (blockers.isNotEmpty()) return Undone(undone.toList(), change, blockers)
+        val steps = change.linked.asReversed() + change
+        steps.firstNotNullOfOrNull { c -> c.box?.let { Locks.locks(c.world.name, it) } }?.let { return Undone(undone.toList(), change, locked = it) }
+        remove(change)
+        steps.forEach {
+            rollback(it)
+            Furniture.undo(it)
         }
-        return Undone(undone)
+        undone += change
+        return null
     }
 
-    /** The changes others recorded after [head] (whose step [change] is) that overlap [change]'s box, theirs linked included, newest first. */
-    private fun overlapping(change: Change, head: Change = change): List<Change> {
-        val box = change.box ?: return emptyList()
+    /**
+     * The changes recorded after the step [head], those [counts] holds for, that overlap its box or one of its linked
+     * changes' (theirs linked included), newest first: what undoing [head] would wipe.
+     */
+    internal fun blockers(head: Change, counts: (Change) -> Boolean): List<Change> {
+        val parts = listOf(head) + head.linked
         return recent.filter { c ->
-            c.order > head.order && c.author.id != head.author.id && (listOf(c) + c.linked).any { it.world == change.world && it.box?.intersect(box) != null }
+            c.order > head.order && c !== head && counts(c) &&
+                (listOf(c) + c.linked).any { later -> parts.any { p -> p.world == later.world && p.box?.let { later.box?.intersect(it) } != null } }
         }
     }
 
-    /** A line of a history: when, who, what, where. */
+    /** A line of a history: its id, when, who, what, where. */
     fun describe(change: Change): String =
-        "${ago(change.time)} ${change.author.name}: ${change.label} (${change.blocks} block${if (change.blocks == 1) "" else "s"}) in ${change.world.name}" + (change.box?.let { " ${it.describe()}" } ?: "")
+        "#${change.id} ${ago(change.time)} ${change.history.name}: ${change.label} (${change.blocks} block${if (change.blocks == 1) "" else "s"}) in ${change.world.name}" + (change.box?.let { " ${it.describe()}" } ?: "")
 
     fun ago(time: Long): String {
         val s = (System.currentTimeMillis() - time) / 1000

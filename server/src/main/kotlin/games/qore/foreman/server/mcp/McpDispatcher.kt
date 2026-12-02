@@ -21,8 +21,11 @@ class McpDispatcher(
     /** Called after every tool call, from the calling thread, with the player who made it (or null) and how it came. */
     private val onCall: (Tool, Args, ToolResult, Long, Caller?, String) -> Unit,
 ) {
-    /** The answer to [request], or null for a notification. [via]: how it came (`http`, `relay`, `mod`: the mod's own pages), for the audit. */
-    fun dispatch(request: JsonObject, caller: Caller?, via: String): JsonObject? {
+    /**
+     * The answer to [request], or null for a notification. [via]: how it came (`http`, `relay`, `mod`: the mod's own
+     * pages), for the audit; [session]: the name of the MCP session of the server's token it came in ([Call.session]).
+     */
+    fun dispatch(request: JsonObject, caller: Caller?, via: String, session: String? = null): JsonObject? {
         val id = request.get("id")
         val method = request.get("method")?.asString ?: return null
         if (id == null || id.isJsonNull) return null
@@ -38,7 +41,7 @@ class McpDispatcher(
                             add(JsonObject().apply {
                                 addProperty("name", tool.name)
                                 addProperty("description", tool.description)
-                                add("inputSchema", tool.schema)
+                                add("inputSchema", if (tool.modifies) withActor(tool.schema) else tool.schema)
                                 // Who provides it and what for, for the client's tool list and the chats that load tools by group.
                                 add("_meta", JsonObject().apply {
                                     addProperty("provider", tool.provider)
@@ -50,7 +53,7 @@ class McpDispatcher(
                     })
                 }
 
-                "tools/call" -> call(params, caller, via) ?: return error(id, -32602, "Unknown tool: ${params.get("name")}")
+                "tools/call" -> call(params, caller, via, session) ?: return error(id, -32602, "Unknown tool: ${params.get("name")}")
                 "prompts/list" -> JsonObject().apply {
                     add("prompts", JsonArray().apply {
                         prompts().forEach { prompt ->
@@ -125,13 +128,15 @@ class McpDispatcher(
         }
     }
 
-    private fun call(params: JsonObject, caller: Caller?, via: String): JsonObject? {
+    private fun call(params: JsonObject, caller: Caller?, via: String, session: String?): JsonObject? {
         val tool = tools[params.get("name")?.asString] ?: return null
         val args = Args(params.getAsJsonObject("arguments") ?: JsonObject()).also { it.caller = caller }
 
         val start = System.currentTimeMillis()
         val result = try {
-            Caller.acting(caller) { tool.handler(args) }
+            val call = Call(Call.actor(args.json), session).also { args.call = it }
+            // The mod's own pages undo by their history page: no ids to tell.
+            Caller.acting(caller, call) { tool.handler(args) }.let { if (via == "mod") it else it.withChanges(call.recorded) }
         } catch (e: ToolError) {
             ToolResult.error(e.message ?: "Error")
         } catch (e: Exception) {
@@ -145,6 +150,12 @@ class McpDispatcher(
             add("content", JsonArray().apply { result.content.forEach { add(it) } })
             addProperty("isError", result.isError)
         }
+    }
+
+    /** [schema] with the `actor` argument every call may give ([Call.actor]), unless it has its own. */
+    private fun withActor(schema: JsonObject): JsonObject {
+        if (schema.getAsJsonObject("properties")?.has("actor") == true) return schema
+        return schema.deepCopy().apply { (getAsJsonObject("properties") ?: JsonObject().also { add("properties", it) }).add("actor", Call.SCHEMA) }
     }
 
     companion object {

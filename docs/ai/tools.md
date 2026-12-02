@@ -140,7 +140,7 @@ runs with `server_command` (or `worldedit`).
 |---|---|
 | Inspect | `get_context`, `read_style_guide`, `scan_area`, `read_blocks`, `find_blocks`, `render`, `world_profile`, `set_mark`, `diff_regions` (a box against its copy: [checking a copy](../server/assets.md#checking-a-copy)) |
 | Quality | `check`, `find_defects` (map QA of a whole map: floating blocks and leaves, cut trees, trees in builds, floating furniture: [find_defects](../server/world-tools.md#find_defects)), `look`, `measure_site`, `claim`, `check_layout` (points and areas against the types plugins declare: [layout types](../server/world-context.md#layout-types)), `lock_area` and `unlock_area` (others' edits refused inside an area while you build in it: [locks](../server/world-context.md#locks)) |
-| Edit | `edit`, `worldedit` (any WorldEdit command on a box, undoable), `transform_region`, `undo` (your own changes), `history` (`format: json` for programs) |
+| Edit | `edit`, `worldedit` (any WorldEdit command on a box, undoable), `transform_region`, `undo` (`changes`: those changes alone, by id; else your history's last ones), `history` (with each change's id; `format: json` for programs): [undo](../server/world-tools.md#undo) |
 | Terrain | `foundation`, `blend_terrain`, `smooth_terrain`, `make_ground`, `grade`, `build_path`, `make_fields` |
 | Buildings | `build_structure`, `demolish`, `list_styles`, `points` (with their `data`), `layout_types` (the point and area types plugins declare, with their fields) |
 | Repair | `connect_doors`, `repair_terrain` |
@@ -153,6 +153,10 @@ runs with `server_command` (or `worldedit`).
 | Lessons | `learn`, `lessons` |
 
 See [World tools](../server/world-tools.md).
+
+Every call that changes the world ends with the id of the change it recorded (`Change #41 (undo {changes: [41]} takes
+it back alone)`; an answer asked as JSON has `undo_changes: [41]`), and takes `actor`: the name of the agent making it,
+whose changes then go into their own undo history ([agents sharing a connection](../server/world-tools.md#agents-sharing-a-connection)).
 
 ### Your plugins' tools
 

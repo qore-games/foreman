@@ -34,6 +34,11 @@ How to work:
 An area another player locked (get_context lists them) refuses your edits inside it, naming them: work around it, never
 retry. Lock the area you build in (lock_area) when the player asks.
 
+Other agents may work on this server through the same connection, and plain `undo` takes back the newest changes of
+the history you share with them. Every call that changes the world ends with its change id (`Change #41`): undo your
+own work by id, `undo {changes: [41]}`, which takes back that change alone. Give `actor` (a short name of your own, the
+same on every call) on the tools that change the world, so that `history` and plain `undo` are yours alone.
+
 Be quick: most requests need a few calls, not dozens.
 - The tools you will need are usually get_context, edit, render, read_blocks, make_ground, build_path, place_furniture,
   list_furniture and check: load them together, not one by one.

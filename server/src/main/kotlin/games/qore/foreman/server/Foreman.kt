@@ -164,9 +164,11 @@ class Foreman : JavaPlugin() {
             // An answer asked as JSON shows its message.
             val message = if (answer.startsWith("{")) runCatching { JsonParser.parseString(answer).asJsonObject.get("message")?.asString }.getOrNull() else null
             val text = (message ?: answer).lineSequence().firstOrNull().orEmpty()
+            // Whose: the player's token, the agent that named itself or the session.
+            val who = listOfNotNull(caller?.name, args.call?.history).joinToString("/")
             Bukkit.getScheduler().runTask(this, Runnable {
                 Bukkit.getOnlinePlayers().filter { it.hasPermission("foreman.watch") }.forEach {
-                    val message = Component.text("AI${caller?.let { c -> " (${c.name})" }.orEmpty()} ${tool.name} (${ms}ms): ${text.take(160)}")
+                    val message = Component.text("AI${if (who.isEmpty()) "" else " ($who)"} ${tool.name} (${ms}ms): ${text.take(160)}")
                     if (result.isError) Msg.warning(it, message) else Msg.info(it, message)
                 }
             })

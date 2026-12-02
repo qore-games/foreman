@@ -255,8 +255,8 @@ class Bridge(private val plugin: Foreman) : Listener {
             val box = ToolEvents.changedBox(plugin, args, result)
             val author = caller ?: Caller.CONSOLE
             val message = message("change") {
-                addProperty("label", ToolEvents.label(result, ms, author).ifEmpty { tool.name })
-                addProperty("by", author.name)
+                addProperty("label", ToolEvents.label(args, result).ifEmpty { tool.name })
+                addProperty("by", args.call?.history?.let { "${author.name}/$it" } ?: author.name)
                 addProperty("editor", editor)
                 addWorld(world)
                 box?.let { add("box", box(it)) }

@@ -17,7 +17,7 @@ overlays and furniture that go with them.
 | **Objects** | `object_kinds`, `list_objects`, `place_objects`, `edit_objects`, `remove_objects`: what plugins draw with entities and declare ([world objects](../developers/world-objects.md)) |
 | **Checking** | `check`, `find_defects`, `measure_site`, `repair_terrain`, `connect_doors` |
 | **Context** | `set_mark`, `claim`, `world_profile`, `points` ([world context](world-context.md)) |
-| **Undo** | `undo` reverts your own changes, furniture, displays and objects included, `history` lists them ([undo](#undo)) |
+| **Undo** | `undo` reverts your own changes, or given ones by id, furniture, displays and objects included, `history` lists them ([undo](#undo)) |
 
 ## check
 
@@ -63,18 +63,42 @@ else locked.
 ## Undo
 
 Every change is one undo step, recorded in the history of whoever made it: each player has their own (their AI's
-calls with their token or through the relay, and their commands), and the console shares one with the server's token.
-`undo` and `/foreman undo [count]` take back your own last changes, newest first, never someone else's.
+calls with their token or through the relay, and their commands), the console shares one with the server's token, and
+an agent that names itself gets its own ([below](#agents-sharing-a-connection)). Each change has an id, `#41`: the
+call that made it ends with it, and `history` lists it.
 
-Undoing a change puts back the blocks as they were before it, so it would wipe what others built there since. When a
-later change by someone else overlaps its box (blocks or entities it touched), undo refuses it and says whose change
-and where; `force: true` (`/foreman undo [count] force`) undoes it anyway. With `foreman.admin` you can undo someone
-else's: `undo {player: "Alex"}`, `/foreman undo [count] [player] [force]` (`console` for the console's history).
+`undo` and `/foreman undo [count]` take back the last changes of your history, newest first, never someone else's.
+`undo {changes: [41, 43]}` and `/foreman undo #41 #43` take back those changes alone, newest first, whatever was changed
+elsewhere since: yours, or anyone's with `foreman.admin`.
 
-`history` and `/foreman history [player]` list the recent changes, newest first: when, who, the label, the world and
-box, the blocks changed. You see your own; with `foreman.admin` (or the server's token) everyone's, or one player's.
-Each history keeps 50 changes; snapshots of WorldEdit commands share a budget of 8 million blocks across all of them,
-the oldest changes leaving first. The history is in memory: a restart clears it.
+Undoing a change puts back the blocks as they were before it, so it would wipe what was built there since. When a later
+change overlaps its box (blocks or entities it touched), undo refuses it and says whose change it is (its id, label
+and box); `force: true` (`/foreman undo [count] force`) undoes it anyway. Plain undo counts the changes of other
+histories; undo by id counts any later change, your own too: undo those first, or name them all. With
+`foreman.admin` you can undo another history: `undo {player: "Alex"}`, `/foreman undo [count] [player] [force]`
+(`console` for the console's history, `console/roof-builder` or `roof-builder` for an agent's).
+
+`history` and `/foreman history [player]` list the recent changes, newest first: the id, when, who, the label, the
+world and box, the blocks changed. You see your own; with `foreman.admin` (or the server's token) everyone's, or one
+history's. Each history keeps 50 changes; snapshots of WorldEdit commands share a budget of 8 million blocks across all
+of them, the oldest changes leaving first. The history is in memory: a restart clears it.
+
+### Agents sharing a connection
+
+Agents using one token, even one MCP connection (an MCP proxy serving several agents, an agent and its subagents), are
+one caller to the server: by default their changes go into one history, and a plain `undo` takes back whichever change
+was last, another agent's too. Two ways keep them apart:
+
+- **Undo by id.** An agent undoes its own work with the ids its calls returned, `undo {changes: [41]}`: that change
+  alone, refused while a later change overlaps it. Nothing to set up.
+- **`actor`.** Every tool that changes the world takes `actor`, the agent's name (`roof-builder`, the same on every
+  call): its changes go into a history of its own, `console/roof-builder` (`Alex/roof-builder` with a player's token),
+  that `undo {actor}` and `history {actor}` read, as a player's. Another agent's later change over its work stops its
+  plain undo, as another player's would.
+
+Each MCP session of the server's token (from `initialize` to its end) also has a history of its own, named after its
+client and the start of its id (`claude-code#k3f9`), so agents on separate connections are apart without `actor`. A
+player's sessions all share the player's history, their AI acting as them.
 
 ## Watching the AI
 

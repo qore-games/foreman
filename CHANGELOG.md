@@ -7,6 +7,15 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
 
 ### Fixes (plugin)
 
+- Agents sharing a token or one MCP connection (an MCP proxy serving several agents, an agent and its subagents) shared
+  one undo history: one agent's `undo` took back another's last change. Every change now has an id (`#41`), which the
+  call that made it ends with (`undo_changes` in an answer asked as JSON) and `history` lists: `undo {changes: [41]}`
+  (`/foreman undo #41`) takes back that change alone, refused while a later change, anyone's, overlaps it. Tools that
+  change the world take `actor`, the agent's name: its changes go into a history of its own (`console/roof-builder`)
+  that plain `undo` and `history` read with the same `actor`, and another actor's later change over them stops its
+  undo as another player's does. Each MCP session of the server's token has its own history too, named after its client
+  (`claude-code#k3f9`). A plain `undo` in a history agents share says so. In-game announcements of AI changes name the
+  actor.
 - A paste's record of the blocks it wrote frees its compressor's native memory at once instead of at the next garbage
   collection (map rebuilds of thousands of pastes held it in the server's native heap).
 - Renders and model checks drew an item display from its item model definition's first model alone (a composite's

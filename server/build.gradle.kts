@@ -33,6 +33,7 @@ dependencies {
 
     // Unit tests of what runs without a server (JSON, checks, geometry).
     testImplementation("io.papermc.paper:paper-api:${providers.gradleProperty("paper_version").get()}")
+    testImplementation("com.fastasyncworldedit:FastAsyncWorldEdit-Core:2.16.1") { isTransitive = false }
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

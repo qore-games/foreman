@@ -1,8 +1,10 @@
 package games.qore.foreman.server.mcp
 
+import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.sk89q.worldedit.math.BlockVector3
 import games.qore.foreman.api.ForemanTool
 import org.bukkit.command.CommandSender
@@ -64,7 +66,33 @@ class ToolRegistry(private val allowed: (Tool) -> Boolean = { true }) {
 }
 
 class ToolResult(val content: List<JsonObject>, val isError: Boolean = false) {
+    /**
+     * This result telling the undo steps [ids] its call recorded, which `undo {changes}` takes back alone: a line after
+     * its text, or `undo_changes` in an answer asked as JSON (an object).
+     */
+    fun withChanges(ids: Collection<Long>): ToolResult {
+        if (ids.isEmpty()) return this
+        val first = content.firstOrNull()?.takeIf { it.get("type")?.asString == "text" }
+        val text = first?.get("text")?.asString
+        val json = text?.takeIf { it.startsWith("{") }?.let { runCatching { JsonParser.parseString(it).asJsonObject }.getOrNull() }
+        val noted = when {
+            json != null -> textBlock(GSON.toJson(json.apply { add("undo_changes", JsonArray().apply { ids.forEach { add(it) } }) }))
+            text != null -> textBlock("$text\n${changesLine(ids)}")
+            else -> return ToolResult(content + textBlock(changesLine(ids)), isError)
+        }
+        return ToolResult(listOf(noted) + content.drop(1), isError)
+    }
+
     companion object {
+        private val GSON = GsonBuilder().disableHtmlEscaping().create()
+
+        /** `Change #41 (undo {changes: [41]} takes it back alone)`. */
+        fun changesLine(ids: Collection<Long>): String {
+            val list = ids.joinToString(", ")
+            return if (ids.size == 1) "Change #$list (undo {changes: [$list]} takes it back alone)"
+            else "Changes ${ids.joinToString(", ") { "#$it" }} (undo {changes: [$list]} takes them back alone)"
+        }
+
         fun text(text: String) = ToolResult(listOf(textBlock(text)))
 
         fun error(text: String) = ToolResult(listOf(textBlock(text)), isError = true)
@@ -98,19 +126,72 @@ data class Caller(val id: UUID, val name: String) {
         fun of(sender: CommandSender): Caller = (sender as? Player)?.let { Caller(it.uniqueId, it.name) } ?: CONSOLE
 
         private val current = ThreadLocal<Caller?>()
+        private val call = ThreadLocal<Call?>()
 
         /** Whom the code on this thread acts for: set around each tool call, carried to the main thread by `Sync.main`. Null for the console. */
         fun current(): Caller? = current.get()
 
-        /** Runs [block] acting for [caller] (null: the console). */
-        fun <T> acting(caller: Caller?, block: () -> T): T {
+        /** The tool call the code on this thread works for, carried with [current]; null outside one (commands, tasks). */
+        fun call(): Call? = call.get()
+
+        /** Runs [block] acting for [caller] (null: the console), in the thread's tool call. */
+        fun <T> acting(caller: Caller?, block: () -> T): T = acting(caller, call.get(), block)
+
+        /** Runs [block] acting for [caller] in the tool call [call]. */
+        fun <T> acting(caller: Caller?, call: Call?, block: () -> T): T {
             val before = current.get()
+            val beforeCall = this.call.get()
             current.set(caller)
+            this.call.set(call)
             try {
                 return block()
             } finally {
                 current.set(before)
+                this.call.set(beforeCall)
             }
+        }
+    }
+}
+
+/**
+ * A tool call, for the undo history: who made it within its caller's token, and the changes it recorded. Agents sharing
+ * one token, even one connection, keep apart by naming themselves ([actor]); a session of the server's token is apart
+ * from the others ([session]).
+ */
+class Call(
+    /** The name the agent gave itself (the `actor` argument), else null. */
+    val actor: String? = null,
+    /** The name of the MCP session it came in, for sessions of the server's token. */
+    val session: String? = null,
+) {
+    /** Whose history its changes go into, within its caller's: the [actor]'s, else the [session]'s, else the caller's own. */
+    val history: String? get() = actor ?: session
+
+    /** The ids of the undo steps it recorded, oldest first (kept up to date when steps are joined or reverted). */
+    val recorded: MutableSet<Long> = java.util.concurrent.CopyOnWriteArraySet()
+
+    companion object {
+        private val NAME = Regex("""[\p{L}\p{N}][\p{L}\p{N} _.#:@-]{0,39}""")
+
+        /** The `actor` argument of [arguments], checked: null when it isn't given. */
+        fun actor(arguments: JsonObject): String? {
+            val e = arguments.get("actor")?.takeUnless { it.isJsonNull } ?: return null
+            val name = (if (e.isJsonPrimitive) e.asString else null)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            if (!NAME.matches(name)) throw ToolError("Invalid argument 'actor': a name of up to 40 letters, digits, spaces and - _ . # : @, got $e")
+            return name
+        }
+
+        /** A session's name: its client's ([client], from `initialize`), and the start of its [id] to tell two of a client apart. */
+        fun sessionName(client: String?, id: String): String =
+            (client?.replace(Regex("""[^\p{L}\p{N} _.:@-]"""), "-")?.trim('-', ' ')?.take(24)?.ifEmpty { null } ?: "mcp") + "#" + id.take(4)
+
+        /** The `actor` property the dispatcher adds to the tools that change the world. */
+        val SCHEMA: JsonObject = SchemaBuilder.type("string").apply {
+            addProperty(
+                "description",
+                "Your name as an agent (e.g. `roof-builder`), the same on every call: your changes go into your own undo history, " +
+                    "apart from other agents sharing this connection",
+            )
         }
     }
 }
@@ -119,6 +200,9 @@ data class Caller(val id: UUID, val name: String) {
 class Args(val json: JsonObject) {
     /** The player whose token made the call (per-player tokens of the bridge), or null for the server's token. */
     var caller: Caller? = null
+
+    /** The tool call it came with (its actor, the changes it recorded), or null for arguments made in code. */
+    var call: Call? = null
 
     fun has(name: String) = json.has(name) && !json.get(name).isJsonNull
 

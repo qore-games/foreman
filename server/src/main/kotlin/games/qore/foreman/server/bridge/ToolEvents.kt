@@ -4,7 +4,6 @@ import com.google.gson.JsonParser
 import com.sk89q.worldedit.math.BlockVector3
 import games.qore.foreman.server.Foreman
 import games.qore.foreman.server.mcp.Args
-import games.qore.foreman.server.mcp.Caller
 import games.qore.foreman.server.mcp.ToolResult
 import games.qore.foreman.server.world.Box
 import games.qore.foreman.server.world.Edits
@@ -26,11 +25,11 @@ object ToolEvents {
     }
 
     /**
-     * The label of the change the call recorded ([author]'s newest undo step, when it is that recent), else the result's
-     * first line (an answer asked as JSON: its message).
+     * The label of the change the call recorded (its last undo step), else the result's first line (an answer asked as
+     * JSON: its message).
      */
-    fun label(result: ToolResult, ms: Long, author: Caller): String {
-        val recent = Edits.of(author).firstOrNull()?.takeIf { System.currentTimeMillis() - it.time <= ms + 1000 }
+    fun label(args: Args, result: ToolResult): String {
+        val recent = args.call?.recorded?.lastOrNull()?.let(Edits::find)
         val text = text(result)
         val message = if (text.startsWith("{")) runCatching { JsonParser.parseString(text).asJsonObject.get("message")?.asString }.getOrNull() else null
         return recent?.label ?: (message ?: text).lineSequence().firstOrNull().orEmpty().take(120)
