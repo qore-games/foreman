@@ -123,32 +123,34 @@ object Library {
     }
 
     /**
-     * Moves box [from] of the scope's world where [placement] puts it, with everything in it: the blocks (the source
-     * cleared to air, the destination replaced), their block data ([ChunkBlockData]), the entities (teleported: each
-     * keeps its UUID, its position and yaw turned) and players standing there, the points (turned), and the areas and
-     * instances lying inside it (an asset area's own area, an instance's own record: their boxes, points and written
-     * blocks turned, their fingerprints taken again). Announces it with a [RegionCopyEvent] ([RegionCopyEvent.Kind.MOVE]). Undo moves it all back. Main
-     * thread.
+     * Moves box [from] of the scope's world where [placement] puts it, with everything in it (in its [parts] only, when
+     * given several: a copy of an asset made of parts): the blocks (the source cleared to air, the destination replaced),
+     * their block data ([ChunkBlockData]), the entities (teleported: each keeps its UUID, its position and yaw turned) and
+     * players standing there, the points (turned), and the areas and instances lying inside it (an asset area's own area,
+     * an instance's own record, a copy whose written blocks are in it, [Instance.nestsIn]: their boxes, parts, points and
+     * written blocks turned, their fingerprints taken again).
+     * Announces it with a [RegionCopyEvent] ([RegionCopyEvent.Kind.MOVE]). Undo moves it all back. Main thread.
      */
-    fun move(scope: EditScope, from: Box, placement: Placement): Moved {
+    fun move(scope: EditScope, from: Box, placement: Placement, parts: List<Box> = listOf(from)): Moved {
         val world = scope.world
         val worlds = Foreman.instance.worlds
         val to = placement.box(from)
+        val toParts = parts.map(placement::box)
         Chunks.keepLoaded(world, from.grow(REACH, REACH, REACH))
         Chunks.keepLoaded(world, to)
         scope.change.touch(from)
         scope.change.touch(to)
 
-        val entities = entities(world, from).map { Carried(it.uniqueId, it.location, (it as? Hanging)?.facing) }
-        val data = ChunkBlockData.read(world, from)
-        val points = worlds.points(world.name).filter { it.inside(from) }
-        val areas = worlds.areas(world.name).filter { from.containsBox(it.bounds) }
-        val instances = worlds.instances(world.name).filter { from.containsBox(it.box) }
+        val entities = entities(world, from).filter { AreaAssets.inside(it, parts) }.map { Carried(it.uniqueId, it.location, (it as? Hanging)?.facing) }
+        val data = ChunkBlockData.read(world, from).filter { parts.has(it.x, it.y, it.z) }
+        val points = worlds.points(world.name).filter { p -> parts.any { p.inside(it) } }
+        val areas = worlds.areas(world.name).filter { a -> a.boxes.all { it.within(parts) } }
+        val instances = worlds.instances(world.name).filter { it.nestsIn(parts) }
         val movedPoints = points.map { placement.point(it) }
         val movedInstances = instances.map { i ->
             val (rotate, mirror) = placement.compose(i.rotate, i.mirror)
             i.copy(
-                origin = placement.block(i.origin), rotate = rotate, mirror = mirror, box = placement.box(i.box),
+                origin = placement.block(i.origin), rotate = rotate, mirror = mirror, box = placement.box(i.box), parts = i.parts.map(placement::box),
                 points = i.points.map { placement.point(it) }, written = i.written?.moved(placement),
             )
         }
@@ -165,7 +167,7 @@ object Library {
                 if (entity is Hanging && e.facing != null) entity.setFacingDirection(e.facing, true)
             }
             if (!moved || Bukkit.getWorld(world.name) == null) return@Runnable
-            carryPlayers(world, to, back)
+            carryPlayers(world, toParts, back)
             if (movedPoints.isNotEmpty()) {
                 worlds.removePoints(world.name) { it in movedPoints }
                 worlds.addPoints(world.name, points)
@@ -174,20 +176,22 @@ object Library {
             worlds.putInstances(instances)
             // An entity put back by a later undo (a deleted instance's) is another entity now: the block data put back
             // above still names the one recorded.
-            Bukkit.getPluginManager().callEvent(back.event(RegionCopyEvent.Kind.MOVE, world, to, world, entities.associate { it.id to Edits.current(it.id) }))
+            Bukkit.getPluginManager().callEvent(back.event(RegionCopyEvent.Kind.MOVE, world, to, world, entities.associate { it.id to Edits.current(it.id) }, parts = toParts))
         }
 
         val session = scope.session
         val region: Region = CuboidRegion(session.world, from.min, from.max)
         val clipboard = BlockArrayClipboard(region).also { it.origin = placement.origin }
         Operations.complete(ForwardExtentCopy(session, region, clipboard, region.minimumPoint).apply { isCopyingEntities = false })
-        session.setBlocks(region, BlockTypes.AIR!!.defaultState as Pattern)
+        parts.forEach { session.setBlocks(CuboidRegion(session.world, it.min, it.max) as Region, BlockTypes.AIR!!.defaultState as Pattern) }
         val holder = ClipboardHolder(clipboard).also { it.transform = placement.transform }
-        Operations.complete(holder.createPaste(session).to(placement.position).ignoreAirBlocks(false).copyEntities(false).copyBiomes(false).build())
+        val paste = holder.createPaste(session).to(placement.position).ignoreAirBlocks(false).copyEntities(false).copyBiomes(false)
+        val mask = AreaAssets.mask(parts, emptyList())?.also { paste.maskSource(it) }
+        Operations.complete(paste.build())
         scope.flush()
 
-        val blockData = ChunkBlockData.copy(data, placement, world, scope.change, from = world, clear = to)
-        carryPlayers(world, from, placement)
+        val blockData = ChunkBlockData.copy(data, placement, world, scope.change, from = world, clear = toParts)
+        carryPlayers(world, parts, placement)
         for (e in entities) {
             val entity = world.getEntity(e.id) ?: continue
             entity.teleport(placement.location(e.at, world))
@@ -197,10 +201,10 @@ object Library {
             worlds.removePoints(world.name) { it in points }
             worlds.addPoints(world.name, movedPoints)
         }
-        areas.forEach { a -> worlds.put(placement.area(a)) }
+        areas.forEach { a -> worlds.put(moved(a, placement)) }
         worlds.putInstances(movedInstances)
         moved = true
-        Bukkit.getPluginManager().callEvent(placement.event(RegionCopyEvent.Kind.MOVE, world, from, world, entities.associate { it.id to it.id }))
+        Bukkit.getPluginManager().callEvent(placement.event(RegionCopyEvent.Kind.MOVE, world, from, world, entities.associate { it.id to it.id }, parts = parts))
         val fingerprinted = movedInstances.map { i ->
             if (i.fingerprint == null) i else i.copy(fingerprint = if (i.id in changed) Fingerprints.CHANGED else Fingerprints.of(world, i))
         }
@@ -209,12 +213,23 @@ object Library {
     }
 
     /**
-     * The players standing in [box] go with it (where [placement] puts them, turned), rather than over the air it leaves:
-     * the builder moving an asset they stand in. Those riding something go with it.
+     * Area [a] where [placement] puts it; an asset area without an anchor whose origin a turn would take off its block
+     * (the bottom centre of turned bounds isn't the turned bottom centre) gets the old one, turned, as its anchor.
      */
-    private fun carryPlayers(world: World, box: Box, placement: Placement) {
-        world.getNearbyEntities(Placement.bounds(box)) { it is Player && !it.isInsideVehicle && box.contains(it.location.blockX, it.location.blockY, it.location.blockZ) }
-            .forEach { it.teleport(placement.location(it.location, world)) }
+    private fun moved(a: Area, placement: Placement): Area {
+        val placed = placement.area(a)
+        if (AreaAssets.TAG !in a.tags || a.anchor != null) return placed
+        val origin = placement.block(AreaAssets.origin(a.bounds))
+        return if (AreaAssets.origin(placed.bounds) == origin) placed else placed.copy(anchor = origin)
+    }
+
+    /**
+     * The players standing in [boxes] go with them (where [placement] puts them, turned), rather than over the air they
+     * leave: the builder moving an asset they stand in. Those riding something go with it.
+     */
+    private fun carryPlayers(world: World, boxes: List<Box>, placement: Placement) {
+        boxes.flatMap { box -> world.getNearbyEntities(Placement.bounds(box)) { it is Player && !it.isInsideVehicle && boxes.has(it.location.blockX, it.location.blockY, it.location.blockZ) } }
+            .distinct().forEach { it.teleport(placement.location(it.location, world)) }
     }
 
     /** An entity being moved: where it was, and the face it hung on. */

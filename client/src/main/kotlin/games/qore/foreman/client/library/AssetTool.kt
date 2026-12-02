@@ -241,6 +241,9 @@ object AssetTool : EditorTool {
             ask(from.volume, "Move ${asset.name} (${blocks(from.volume)}) by ${by.joinToString(" ") { if (it > 0) "+$it" else "$it" }}") {
                 run("move ${asset.name}", "Moved ${asset.name}", box) { AssetCalls.move(asset, by = by, done = it) }
             }
+        } else if ((asset.area()?.boxes?.size ?: 0) > 1) {
+            preview = null
+            Chat.warn("${asset.name} is made of parts: resize them with the Areas and points tool, not its box")
         } else {
             run("resize ${asset.name}", "Resized ${asset.name}'s box", box) { AssetCalls.resize(asset, box, it) }
         }
@@ -399,6 +402,7 @@ object AssetTool : EditorTool {
             val lit = ref == hoveredArea
             val color = if (lit) Colors.HOVER else AREA
             AIOverlay.box(draw, box, color, if (lit) 3f else 2f, Colors.withAlpha(color, if (lit) 0.08f else 0.03f), onTop = true)
+            parts(draw, area, color)
             if (lit || distance <= o.labelDistance + maxOf(box.sizeX, box.sizeZ) / 2.0) {
                 draw.label(AIOverlay.topCenter(box), area.name + area.tags.filter { it != Library.TAG }.joinToString("") { " #$it" }, color)
             }
@@ -411,10 +415,24 @@ object AssetTool : EditorTool {
         }
     }
 
+    /** An asset's parts inside its box, when it has several: only what is in them is the asset. */
+    private fun parts(draw: OverlayDraw, area: Area, color: Int) {
+        if (area.boxes.size > 1) area.blockBoxes.forEach { AIOverlay.box(draw, it, Colors.withAlpha(color, 0.5f), 1f, 0, onTop = true) }
+    }
+
     private fun drawSelected(draw: OverlayDraw, asset: AssetRef, box: BlockBox) {
         val waiting = busy || confirm != null
         val color = if (waiting) Colors.YELLOW else SELECTED
         AIOverlay.box(draw, box, color, 3f, Colors.withAlpha(color, 0.06f), onTop = true)
+        asset.area()?.takeIf { it.bounds == box }?.let { area ->
+            parts(draw, area, color)
+            // Its anchor: the block its pastes put where they are placed.
+            area.anchor?.takeIf { it.size == 3 }?.let { (x, y, z) ->
+                val block = BlockBox.of(x, y, z, x, y, z)
+                AIOverlay.box(draw, block, color, 2f, Colors.withAlpha(color, 0.3f), onTop = true)
+                draw.label(AIOverlay.topCenter(block), "anchor", color, true, 0.6f)
+            }
+        }
         // Where it was, while a move is shown before it is done.
         asset.area()?.bounds?.takeIf { it != box }?.let { AIOverlay.box(draw, it, Colors.withAlpha(Colors.GRAY, 0.6f), 1.5f, 0, onTop = true) }
         draw.label(AIOverlay.topCenter(box), listOf(asset.name to color, "${box.sizeX}×${box.sizeY}×${box.sizeZ} · ${box.minX} ${box.minY} ${box.minZ}" to Colors.WHITE))

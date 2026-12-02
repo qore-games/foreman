@@ -37,11 +37,13 @@ import java.util.zip.GZIPOutputStream
  * `road`, `yard`…) that reserves its space: other builds may not go into it, roads go around builds, `check` reports
  * reserved areas that overlap. A [theme] makes it a zone with its own building rules, after the world's. [tags] are
  * free labels; `asset` makes it an asset of the library ([AreaAssets]). A [lock] keeps others' edits out of it ([Locks]).
- * Its kind and tags that name a declared area type ([Layout]) make it of that type, its [data] their field values.
+ * Its kind and tags that name a declared area type ([Layout]) make it of that type, its [data] their field values. An
+ * asset area's [anchor] is the block its pastes put at their position (else the bottom centre of its bounds,
+ * [AreaAssets.origin]): its origin, kept when its boxes change.
  */
 data class Area(
     val name: String, val world: String, val boxes: List<Box>, val kind: String? = null, val note: String = "", val theme: String = "",
-    val tags: List<String> = emptyList(), val lock: AreaLock? = null, val data: JsonObject = JsonObject(),
+    val tags: List<String> = emptyList(), val lock: AreaLock? = null, val data: JsonObject = JsonObject(), val anchor: BlockVector3? = null,
 ) {
     val bounds: Box get() = boxes.reduce { a, b -> a.union(b) }
     val isPoint get() = boxes.size == 1 && boxes[0].min == boxes[0].max
@@ -50,7 +52,7 @@ data class Area(
     fun describe() = name + (kind?.let { " ($it)" } ?: "") + ": " +
         (if (isPoint) "point ${Box.fmt(boxes[0].min)}" else boxes.joinToString(" + ") { it.describe() }) + " in $world" +
         (if (note.isEmpty()) "" else " — $note") + (if (theme.isEmpty()) "" else " [zone]") + tags.joinToString("") { " #$it" } +
-        (lock?.let { " [locked by ${it.describe()}]" } ?: "") + (if (data.size() > 0) " $data" else "")
+        (lock?.let { " [locked by ${it.describe()}]" } ?: "") + (if (data.size() > 0) " $data" else "") + (anchor?.let { " anchored at ${Box.fmt(it)}" } ?: "")
 
     companion object {
         /** A plain tag, or a plugin's area type (`ns:name`). */
@@ -100,6 +102,11 @@ data class Point(
  * [entities] (the asset's UUID → the copy's), when and by whom, and the blocks it [written] (null for a paste recorded
  * before Foreman kept them).
  *
+ * [parts]: the boxes it is made of, its asset area's boxes placed ([box] is their bounds; most have one, the box): a
+ * paste writes, records and fingerprints only inside them, and syncs, deletes and turns take only what is in them.
+ * [air]: its paste wrote the asset's air too (inside its parts, `ignore_air` false): [written] holds those cells, and a
+ * sync pastes it the same way.
+ *
  * A copy pasted as part of another's asset (an instance lying in the asset's area) is nested: its id is `<parent>/<its
  * id in the asset>`, its placement the parent's composed with its own; the parent's own points, areas, entities and
  * [fingerprint] leave out its children's. [detached]: it no longer follows its asset (syncs leave it, and a sync of its
@@ -111,6 +118,7 @@ data class Instance(
     val origin: BlockVector3, val rotate: Int, val box: Box, val points: List<Point>, val areas: List<String>,
     val entities: Map<UUID, UUID>, val created: Long, val by: String, val written: Written? = null,
     val mirror: Boolean = false, val detached: Boolean = false, val fingerprint: String? = null, val edited: Boolean = false,
+    val parts: List<Box> = listOf(box), val air: Boolean = false,
 ) {
     /** The id of the copy it is nested in, null at the top. */
     val parent: String? get() = id.substringBeforeLast('/', "").ifEmpty { null }
@@ -118,10 +126,25 @@ data class Instance(
     /** Whether it lies within [other]'s tree: one of its children, or theirs. */
     fun isUnder(other: String) = id.startsWith("$other/")
 
+    /** Whether it lies within [boxes]: each of its parts does. */
+    fun within(boxes: List<Box>) = parts.all { it.within(boxes) }
+
+    /**
+     * Whether it belongs to what [boxes] hold (an asset's parts, a box copied or moved): it lies [within] them, or
+     * everything it wrote does (a copy pasted without its air leaves the air of its box out; one that doesn't know what
+     * it wrote, or wrote nothing, has to lie within them).
+     */
+    fun nestsIn(boxes: List<Box>): Boolean {
+        if (within(boxes)) return true
+        val w = written ?: return false
+        return w.count > 0 && boxes.any { it.intersect(box) != null } && w.blocks().all { boxes.has(it.x(), it.y(), it.z()) }
+    }
+
     /** Its turn and mirror in words: `turned 90°, mirrored`. */
     val orientation: String get() = listOfNotNull(if (rotate != 0) "turned $rotate°" else null, if (mirror) "mirrored" else null).joinToString(", ")
 
     fun describe() = "$id: $asset at ${Box.fmt(origin)}" + orientation.let { if (it.isEmpty()) "" else " $it" } + ", ${box.describe()}" +
+        (if (parts.size > 1) " in ${parts.size} parts" else "") +
         (if (points.isNotEmpty()) ", ${points.size} points" else "") + (if (areas.isNotEmpty()) ", ${areas.size} areas" else "") +
         (if (entities.isNotEmpty()) ", ${entities.size} entities" else "") + (if (detached) " [detached]" else "") + " — by $by"
 }
@@ -242,20 +265,26 @@ class WorldData(private val plugin: Foreman) : Listener, ForemanWorlds {
         return result
     }
 
-    /** Names a box or point: a new area, or the named one with its box replaced (or added to, when it reserves space). */
-    fun mark(name: String, world: String, box: Box, note: String): Area = update(world, name) { old ->
+    /**
+     * Names a box or point: a new area, or the named one with its box replaced (or added to, when it reserves space or
+     * when [add]: an asset's parts).
+     */
+    fun mark(name: String, world: String, box: Box, note: String, add: Boolean = false): Area = update(world, name) { old ->
         when {
             old == null -> Area(name, world, listOf(box), note = note)
-            old.reserved -> old.copy(boxes = merge(old.boxes, box), note = note.ifEmpty { old.note })
-            else -> old.copy(boxes = listOf(box), note = note.ifEmpty { old.note })
+            old.reserved || add -> AreaAssets.keepOrigin(old, old.copy(boxes = merge(old.boxes, box), note = note.ifEmpty { old.note }))
+            else -> AreaAssets.keepOrigin(old, old.copy(boxes = listOf(box), note = note.ifEmpty { old.note }))
         }
     }!!
 
     /** Reserves [box] for [name] (adding it to the area's boxes), as [kind] (default: its kind, else `build`). */
     fun reserve(name: String, world: String, box: Box, kind: String? = null): Area = update(world, name) { old ->
         if (old == null) Area(name, world, listOf(box), kind ?: "build")
-        else old.copy(boxes = merge(old.boxes, box), kind = kind ?: old.kind ?: "build")
+        else AreaAssets.keepOrigin(old, old.copy(boxes = merge(old.boxes, box), kind = kind ?: old.kind ?: "build"))
     }!!
+
+    /** Sets the anchor of [name] (null when there is no such area): where its pastes put their position. */
+    fun anchor(name: String, world: String, anchor: BlockVector3): Area? = if (area(name, world) == null) null else update(world, name) { it?.copy(anchor = anchor) }
 
     /** Stops [name] reserving space; it stays a named area. */
     fun unreserve(name: String, world: String): Boolean = area(name, world)?.reserved == true && update(world, name) { it?.copy(kind = null) } != null
@@ -306,6 +335,7 @@ class WorldData(private val plugin: Foreman) : Listener, ForemanWorlds {
         if (a.tags.isNotEmpty()) add("tags", JsonArray().apply { a.tags.forEach { add(it) } })
         a.lock?.let { add("locked_by", it.json()) }
         if (a.data.size() > 0) add("data", a.data.deepCopy())
+        a.anchor?.let { v -> add("anchor", JsonArray().apply { add(v.x()); add(v.y()); add(v.z()) }) }
         add("boxes", JsonArray().apply {
             a.boxes.forEach { b -> add(JsonArray().apply { listOf(b.min.x(), b.min.y(), b.min.z(), b.max.x(), b.max.y(), b.max.z()).forEach { add(it) } }) }
         })
@@ -319,7 +349,8 @@ class WorldData(private val plugin: Foreman) : Listener, ForemanWorlds {
         if (boxes.isEmpty()) return null
         // Tags edited by hand in an exported file: the ones that aren't tags are left out.
         val tags = (o.get("tags") as? JsonArray)?.mapNotNull { e -> e.takeIf { it.isJsonPrimitive }?.asString?.lowercase()?.takeIf(Area::isTag) }?.distinct().orEmpty()
-        return Area(name, world, boxes, o.get("kind")?.takeIf { !it.isJsonNull }?.asString, o.get("note")?.asString ?: "", o.get("theme")?.asString ?: "", tags, lock = AreaLock.of(o.get("locked_by")), data = data(o))
+        val anchor = (o.get("anchor") as? JsonArray)?.map { it.asInt }?.takeIf { it.size == 3 }?.let { BlockVector3.at(it[0], it[1], it[2]) }
+        return Area(name, world, boxes, o.get("kind")?.takeIf { !it.isJsonNull }?.asString, o.get("note")?.asString ?: "", o.get("theme")?.asString ?: "", tags, lock = AreaLock.of(o.get("locked_by")), data = data(o), anchor = anchor)
     }
 
     // ---- Points ------------------------------------------------------------------------------------------------------
@@ -420,8 +451,8 @@ class WorldData(private val plugin: Foreman) : Listener, ForemanWorlds {
         val b = i.box
         WorldInstance(
             i.id, world, i.asset, i.sourceWorld, i.sourceArea, i.origin.x(), i.origin.y(), i.origin.z(), i.rotate,
-            BoundingBox(b.min.x().toDouble(), b.min.y().toDouble(), b.min.z().toDouble(), b.max.x() + 1.0, b.max.y() + 1.0, b.max.z() + 1.0),
-            i.points.map { api(world, it) }, i.areas, i.entities, i.created, i.by, i.mirror, i.parent, i.detached,
+            Placement.bounds(b), i.points.map { api(world, it) }, i.areas, i.entities, i.created, i.by, i.mirror, i.parent, i.detached,
+            i.parts.map(Placement::bounds),
         )
     }
 
@@ -483,7 +514,9 @@ class WorldData(private val plugin: Foreman) : Listener, ForemanWorlds {
         if (i.detached) addProperty("detached", true)
         i.fingerprint?.let { addProperty("fingerprint", it) }
         if (i.edited) addProperty("edited", true)
-        add("box", JsonArray().apply { listOf(i.box.min.x(), i.box.min.y(), i.box.min.z(), i.box.max.x(), i.box.max.y(), i.box.max.z()).forEach { add(it) } })
+        if (i.air) addProperty("air", true)
+        add("box", json(i.box))
+        if (i.parts != listOf(i.box)) add("parts", JsonArray().apply { i.parts.forEach { add(json(it)) } })
         if (i.points.isNotEmpty()) add("points", JsonArray().apply { i.points.forEach { add(json(it)) } })
         if (i.areas.isNotEmpty()) add("areas", JsonArray().apply { i.areas.forEach { add(it) } })
         if (i.entities.isNotEmpty()) add("entities", JsonObject().apply { i.entities.forEach { (k, v) -> addProperty(k.toString(), v.toString()) } })
@@ -494,20 +527,28 @@ class WorldData(private val plugin: Foreman) : Listener, ForemanWorlds {
 
     private fun instanceOf(world: String, o: JsonObject): Instance? = runCatching {
         val origin = o.getAsJsonArray("origin").map { it.asInt }
-        val box = o.getAsJsonArray("box").map { it.asInt }
+        val box = boxOf(o.get("box"))!!
         val source = o.get("source") as? JsonObject
         Instance(
             o.get("id").asString, world, o.get("asset").asString, source?.get("world")?.asString, source?.get("area")?.asString,
-            BlockVector3.at(origin[0], origin[1], origin[2]), o.get("rotate")?.asInt ?: 0,
-            Box.of(BlockVector3.at(box[0], box[1], box[2]), BlockVector3.at(box[3], box[4], box[5])),
+            BlockVector3.at(origin[0], origin[1], origin[2]), o.get("rotate")?.asInt ?: 0, box,
             (o.get("points") as? JsonArray)?.mapNotNull { pointOf(world, it.asJsonObject) }.orEmpty(),
             (o.get("areas") as? JsonArray)?.map { it.asString }.orEmpty(),
             (o.get("entities") as? JsonObject)?.entrySet()?.associate { (k, v) -> UUID.fromString(k) to UUID.fromString(v.asString) }.orEmpty(),
             o.get("created")?.asLong ?: 0L, o.get("by")?.asString ?: "",
             mirror = o.get("mirror")?.asBoolean ?: false, detached = o.get("detached")?.asBoolean ?: false,
             fingerprint = o.get("fingerprint")?.asString, edited = o.get("edited")?.asBoolean ?: false,
+            parts = (o.get("parts") as? JsonArray)?.mapNotNull(::boxOf)?.ifEmpty { null } ?: listOf(box), air = o.get("air")?.asBoolean ?: false,
         ).let { i -> i.copy(written = o.get("written")?.asString?.let { runCatching { Written.decode(i.box, it) }.getOrNull() }) }
     }.getOrNull()
+
+    private fun json(b: Box) = JsonArray().apply { listOf(b.min.x(), b.min.y(), b.min.z(), b.max.x(), b.max.y(), b.max.z()).forEach { add(it) } }
+
+    /** A stored box, `[x1, y1, z1, x2, y2, z2]`. */
+    private fun boxOf(e: JsonElement?): Box? {
+        val a = (e as? JsonArray)?.map { it.asInt }?.takeIf { it.size == 6 } ?: return null
+        return Box.of(BlockVector3.at(a[0], a[1], a[2]), BlockVector3.at(a[3], a[4], a[5]))
+    }
 
     // ---- Profile -----------------------------------------------------------------------------------------------------
 

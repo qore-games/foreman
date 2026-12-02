@@ -46,7 +46,7 @@ import org.joml.Vector3f
  * The ghost of the asset the [PlacementTool] places: what its paste would put there, as entities only this client has
  * (never sent to the server). Its blocks with a face in the open are block displays, its display entities (furniture
  * models, decor) displays posed as theirs, all where `paste_asset` puts them: turned a quarter at a time about the
- * asset's bottom center, block states turned as WorldEdit turns them, displays' positions and yaws. They glow, show
+ * asset's origin (its bottom center, or its anchor), block states turned as WorldEdit turns them, displays' positions and yaws. They glow, show
  * full bright, and the blocks are a little smaller than a block (no fighting with the blocks already there), so it reads
  * as a ghost. The content comes from the server's `asset_content` when placing starts; past [MAX_BLOCKS] only the tool's
  * box shows. Nothing exists while not placing.
@@ -72,9 +72,13 @@ object AssetGhost {
 
     /**
      * [blocks]: x, y, z and palette index of each block, from the min corner. [palette]: the states turned 0 to 3
-     * quarters. [tooBig]: how many blocks it has when they are past [MAX_BLOCKS] (nothing is drawn then).
+     * quarters. [tooBig]: how many blocks it has when they are past [MAX_BLOCKS] (nothing is drawn then). [origin]: the
+     * block the paste puts at its position, from the min corner (its anchor, else its bottom center).
      */
-    private class Content(val sizeX: Int, val sizeZ: Int, val palette: List<List<BlockState>>, val blocks: IntArray, val displays: List<Spec>, val tooBig: Int?) {
+    private class Content(
+        val sizeX: Int, val sizeZ: Int, val palette: List<List<BlockState>>, val blocks: IntArray, val displays: List<Spec>, val tooBig: Int?,
+        val origin: List<Int> = listOf((sizeX - 1) / 2, 0, (sizeZ - 1) / 2),
+    ) {
         val blockCount get() = blocks.size / 4
     }
 
@@ -202,19 +206,18 @@ object AssetGhost {
     }
 
     /**
-     * Puts every entity where the paste puts its source: blocks turned about the bottom center's block ([at]), as
-     * WorldEdit turns a clipboard; displays about that block's center, their yaw turned.
+     * Puts every entity where the paste puts its source: blocks turned about its origin block ([at]), as WorldEdit turns
+     * a clipboard; displays about that block's center, their yaw turned.
      */
     private fun place(content: Content, at: BlockPos, turns: Int) {
-        val ox = (content.sizeX - 1) / 2
-        val oz = (content.sizeZ - 1) / 2
+        val (ox, oy, oz) = content.origin
         blocks.forEachIndexed { i, e ->
             val (x, z) = turn((content.blocks[i * 4] - ox).toDouble(), (content.blocks[i * 4 + 2] - oz).toDouble(), turns)
-            move(e, at.x + x, at.y + content.blocks[i * 4 + 1].toDouble(), at.z + z, 0f, 0f)
+            move(e, at.x + x, at.y + content.blocks[i * 4 + 1].toDouble() - oy, at.z + z, 0f, 0f)
         }
         for ((spec, e) in displays) {
             val (x, z) = turn(spec.x - ox - 0.5, spec.z - oz - 0.5, turns)
-            move(e, at.x + 0.5 + x, at.y + spec.y, at.z + 0.5 + z, spec.yaw + 90f * turns, spec.pitch)
+            move(e, at.x + 0.5 + x, at.y + spec.y - oy, at.z + 0.5 + z, spec.yaw + 90f * turns, spec.pitch)
         }
     }
 
@@ -256,9 +259,10 @@ object AssetGhost {
         val json = runCatching { JSON.parseToJsonElement(text) }.getOrNull()
             ?.takeIf { it["size"] != null } ?: throw AgentException(text.ifBlank { "No content" })
         val size = json["size"].arr().orEmpty().map { it.int() ?: 1 }
+        val origin = json["origin"].arr()?.mapNotNull { it.int() }?.takeIf { it.size == 3 } ?: listOf((size[0] - 1) / 2, 0, (size[2] - 1) / 2)
         val listed = json["listed"].int() ?: 0
         if (json["truncated"].bool() == true || listed > MAX_BLOCKS) {
-            return Content(size[0], size[2], emptyList(), IntArray(0), emptyList(), (json["total"].int() ?: 0) - (json["hidden"].int() ?: 0))
+            return Content(size[0], size[2], emptyList(), IntArray(0), emptyList(), (json["total"].int() ?: 0) - (json["hidden"].int() ?: 0), origin)
         }
         val states = json["palette"].arr().orEmpty().map { s ->
             s.str()?.let { runCatching { BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK, it, false).blockState() }.getOrNull() }
@@ -267,7 +271,7 @@ object AssetGhost {
         // Blocks whose state this game doesn't know are left out.
         val flat = json["blocks"].arr().orEmpty().map { it.int() ?: 0 }.chunked(4).filter { states.getOrNull(it[3]) != null }.flatten().toIntArray()
         val displays = json["displays"].arr().orEmpty().mapNotNull { spec(it, registries) }
-        return Content(size[0], size[2], palette, flat, displays, null)
+        return Content(size[0], size[2], palette, flat, displays, null, origin)
     }
 
     private fun spec(d: JsonElement, registries: RegistryAccess): Spec? {

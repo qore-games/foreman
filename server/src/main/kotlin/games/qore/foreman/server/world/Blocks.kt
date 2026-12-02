@@ -138,6 +138,24 @@ data class Box(val min: BlockVector3, val max: BlockVector3) {
         return if (lo.x() <= hi.x() && lo.y() <= hi.y() && lo.z() <= hi.z()) Box(lo, hi) else null
     }
 
+    /** What is left of it once [other] is cut out: up to six boxes, none when [other] covers it. */
+    fun minus(other: Box): List<Box> {
+        val cut = intersect(other) ?: return listOf(this)
+        val out = ArrayList<Box>(6)
+        if (min.y() < cut.min.y()) out += Box(min, max.withY(cut.min.y() - 1))
+        if (cut.max.y() < max.y()) out += Box(min.withY(cut.max.y() + 1), max)
+        val y0 = cut.min.y()
+        val y1 = cut.max.y()
+        if (min.x() < cut.min.x()) out += Box(BlockVector3.at(min.x(), y0, min.z()), BlockVector3.at(cut.min.x() - 1, y1, max.z()))
+        if (cut.max.x() < max.x()) out += Box(BlockVector3.at(cut.max.x() + 1, y0, min.z()), BlockVector3.at(max.x(), y1, max.z()))
+        if (min.z() < cut.min.z()) out += Box(BlockVector3.at(cut.min.x(), y0, min.z()), BlockVector3.at(cut.max.x(), y1, cut.min.z() - 1))
+        if (cut.max.z() < max.z()) out += Box(BlockVector3.at(cut.min.x(), y0, cut.max.z() + 1), BlockVector3.at(cut.max.x(), y1, max.z()))
+        return out
+    }
+
+    /** Whether each of its blocks is in one of [boxes] (an asset's parts). */
+    fun within(boxes: List<Box>): Boolean = boxes.fold(listOf(this)) { left, b -> left.flatMap { it.minus(b) } }.isEmpty()
+
     fun requireVolume(limit: Long, what: String): Box {
         if (volume > limit) throw ToolError("$what is limited to $limit blocks, this box has $volume: split it")
         return this
@@ -149,3 +167,6 @@ data class Box(val min: BlockVector3, val max: BlockVector3) {
         fun fmt(v: BlockVector3) = "[${v.x()}, ${v.y()}, ${v.z()}]"
     }
 }
+
+/** Whether the block at [x], [y], [z] is in one of these boxes. */
+fun List<Box>.has(x: Int, y: Int, z: Int) = any { it.contains(x, y, z) }

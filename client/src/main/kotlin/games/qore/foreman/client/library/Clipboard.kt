@@ -75,10 +75,11 @@ object Clipboard {
         ServerCalls.run({
             val text = ServerCalls.text(ServerCalls.callNow("asset_content", args))
             val json = runCatching { JSON.parseToJsonElement(text) }.getOrNull()
-            json["size"].arr()?.mapNotNull { it.int() }?.takeIf { it.size == 3 } ?: throw AgentException(text.ifBlank { "The clipboard is empty" })
+            val size = json["size"].arr()?.mapNotNull { it.int() }?.takeIf { it.size == 3 } ?: throw AgentException(text.ifBlank { "The clipboard is empty" })
+            size to json["origin"].arr()?.mapNotNull { it.int() }?.takeIf { it.size == 3 }.orEmpty()
         }) { result ->
             busy = false
-            result.onSuccess { size -> PlacementTool.start(LibraryAsset(ID, ID, size = size), clipboard = true) }
+            result.onSuccess { (size, origin) -> PlacementTool.start(LibraryAsset(ID, ID, size = size, origin = origin), clipboard = true) }
                 .onFailure { Chat.warn(it.message ?: "The clipboard is empty") }
         }
     }

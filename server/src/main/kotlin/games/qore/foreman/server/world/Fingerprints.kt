@@ -31,11 +31,11 @@ import java.util.Locale
  * What a paste left of an instance, as a hash ([Instance.fingerprint]), to tell the copies changed since: the blocks it
  * wrote (their states, less the properties that change by themselves, as players use things or as the blocks around
  * change: open, powered, a fence's connections, a stair's shape…) and their block data entries (the entities they name
- * aside: an undo puts furniture back as other entities), outside the boxes of the copies nested in it (a child's sync
+ * aside: an undo puts furniture back as other entities), outside the parts of the copies nested in it (a child's sync
  * doesn't make its parent look changed), and its own entities (tagged with it; mobs aside): type, position, yaw and
  * pitch (a fixed display's whole pose instead, however its turn is split between them and its transformation; only the
  * block of one that physics moves, which settles after the paste), what a display shows. Blocks it didn't write (where
- * its asset has air) aren't read. Main thread.
+ * its asset has air, unless the paste wrote air; outside its parts) aren't read. Main thread.
  */
 object Fingerprints {
     /** Block state properties left out: they change without anyone editing the build, or with the blocks around it. */
@@ -63,8 +63,8 @@ object Fingerprints {
     /** [i]'s fingerprint as its world is now, null when it doesn't know the blocks it wrote. */
     fun of(world: World, i: Instance): String? {
         val written = i.written ?: return null
-        val nested = Foreman.instance.worlds.descendants(world.name, i.id).map { it.box }
-        fun own(x: Int, y: Int, z: Int) = nested.none { it.contains(x, y, z) }
+        val nested = Foreman.instance.worlds.descendants(world.name, i.id).flatMap { it.parts }
+        fun own(x: Int, y: Int, z: Int) = !nested.has(x, y, z)
         val digest = MessageDigest.getInstance("SHA-256")
         fun add(s: String) = digest.update((s + "\n").toByteArray())
 

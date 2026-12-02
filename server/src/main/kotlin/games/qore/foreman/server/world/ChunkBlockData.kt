@@ -42,7 +42,7 @@ object ChunkBlockData {
      * first removes them at the source and clears [clear] (what the moved blocks replace). Recorded in [change]: undo
      * puts every entry it touched back as it was. Returns how many it wrote.
      */
-    fun copy(entries: List<Entry>, placement: Placement, world: World, change: Change, from: World? = null, clear: Box? = null): Int {
+    fun copy(entries: List<Entry>, placement: Placement, world: World, change: Change, from: World? = null, clear: List<Box> = emptyList()): Int {
         val before = LinkedHashMap<Slot, ByteArray?>()
         fun write(slot: Slot, data: ByteArray?) {
             val pdc = world(slot).getChunkAt(slot.x shr 4, slot.z shr 4).persistentDataContainer
@@ -52,7 +52,7 @@ object ChunkBlockData {
         }
         if (from != null) {
             entries.forEach { write(Slot(from.name, it.namespace, it.x, it.y, it.z), null) }
-            clear?.let { box -> read(world, box).forEach { write(Slot(world.name, it.namespace, it.x, it.y, it.z), null) } }
+            clear.forEach { box -> read(world, box).forEach { write(Slot(world.name, it.namespace, it.x, it.y, it.z), null) } }
         }
         for (e in entries) {
             val p = placement.block(e.x, e.y, e.z)

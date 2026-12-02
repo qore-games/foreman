@@ -111,8 +111,10 @@ object RegionsTool : EditorTool {
     override fun keys() = listOf(
         EditorKey(InputConstants.KEY_N, "Panel: name, tags, zone, claim") { openPanel() },
         EditorKey(InputConstants.KEY_M, "New area from the selection") { newArea() },
+        EditorKey(InputConstants.KEY_M, "Add the selection to the selected area as another box (an asset's parts)", shift = true) { addBox() },
         EditorKey(InputConstants.KEY_P, "New point where you aim") { newPoint() },
         EditorKey(InputConstants.KEY_DELETE, "Delete it (press twice)") { delete() },
+        EditorKey(InputConstants.KEY_DELETE, "Remove the selected box from its area of several (press twice)", shift = true) { removeBox() },
         EditorKey(InputConstants.KEY_K, "Check the layout") { LayoutCheck.open() },
     )
 
@@ -246,10 +248,13 @@ object RegionsTool : EditorTool {
 
     // ---- The gizmos -------------------------------------------------------------------------------------------------
 
-    /** The selected box when it is in this dimension, isn't an asset's and nothing is on its way. */
+    /**
+     * The selected box when it is in this dimension and nothing is on its way: an asset's too when it has several (its
+     * parts are edited here, the rest of it with the asset tool).
+     */
     private fun gizmoBox(): BlockBox? {
         val area = selectedArea?.area()
-        if (busy || area == null || area.dim != playerDimension() || isAsset(area)) return null
+        if (busy || area == null || area.dim != playerDimension() || isAsset(area) && area.boxes.size < 2) return null
         return selectedBox()
     }
 
@@ -361,6 +366,42 @@ object RegionsTool : EditorTool {
             if (result.isSuccess) selectPoint(point)
             done(result)
         }) { if (old == null) RegionCalls.add(point, it) else RegionCalls.replace(old, point, it) }
+    }
+
+    /**
+     * Adds the selection to the selected area as another box: an asset's parts (a paste writes only inside them), a
+     * claim's boxes. What is in the world stays.
+     */
+    fun addBox() {
+        val area = selectedArea?.area() ?: return Chat.warn("Select an area first (click it), then Shift+M adds the selection to it")
+        val box = SelectionTool.current() ?: return Chat.warn("Make a selection first (tool 1, two clicks): Shift+M adds it to ${area.name}")
+        if (area.dim != playerDimension()) return Chat.warn("${area.name} is in ${area.world}")
+        val old = AreaSpec.of(area)
+        if (old.boxes.any { it.minX <= box.minX && it.minY <= box.minY && it.minZ <= box.minZ && it.maxX >= box.maxX && it.maxY >= box.maxY && it.maxZ >= box.maxZ }) {
+            return Chat.warn("The selection is inside a box of ${area.name} already")
+        }
+        val target = old.copy(boxes = old.boxes + box)
+        run("add a box to ${area.name}", "Added a box to ${area.name} (${target.boxes.size} boxes)", box, after = { result ->
+            if (result.isSuccess) selectArea(AreaRef(area.world, area.name, target.boxes.size - 1))
+        }) { RegionCalls.write(old, target, it) }
+    }
+
+    /** Removes the selected box from its area of several boxes (an asset's part); the key asks twice. What is in the world stays. */
+    fun removeBox(confirmed: Boolean = false) {
+        val ref = selectedArea
+        val area = ref?.area() ?: return Chat.warn("Select a box of an area first: click it")
+        if (area.boxes.size < 2) return Chat.warn("${area.name} has one box: Delete deletes the area")
+        val now = System.currentTimeMillis()
+        if (!confirmed && now - deleteAsked > CONFIRM_MS) {
+            deleteAsked = now
+            return note("§eRemove box ${ref.box + 1} of ${area.boxes.size} from ${area.name}? Press Shift+Delete again")
+        }
+        deleteAsked = 0
+        val old = AreaSpec.of(area)
+        val target = old.copy(boxes = old.boxes.filterIndexed { i, _ -> i != ref.box })
+        run("remove a box of ${area.name}", "Removed a box of ${area.name}: what is in it stays", after = { result ->
+            if (result.isSuccess) selectArea(AreaRef(area.world, area.name, 0))
+        }) { RegionCalls.write(old, target, it) }
     }
 
     /** Deletes the selected area (its content stays) or point; the key asks twice. */
@@ -476,7 +517,7 @@ object RegionsTool : EditorTool {
         selectedArea?.let { area.blockBoxes.getOrNull(it.box) }?.takeIf { it != box }?.let { AIOverlay.box(draw, it, Colors.withAlpha(Colors.GRAY, 0.6f), 1.5f, 0, onTop = true) }
         val boxes = if (area.boxes.size > 1) " · box ${selectedArea!!.box + 1} of ${area.boxes.size}" else ""
         draw.label(AIOverlay.topCenter(box), listOfNotNull(describe(area) to color, AIOverlay.lockLine(area.lock), "${box.sizeX}×${box.sizeY}×${box.sizeZ} · ${box.minX} ${box.minY} ${box.minZ}$boxes" to Colors.WHITE))
-        if (!busy && !isAsset(area)) boxGizmo.draw(draw)
+        if (!busy && (!isAsset(area) || area.boxes.size > 1)) boxGizmo.draw(draw)
     }
 
     private fun drawPoints(draw: OverlayDraw) {
@@ -527,7 +568,7 @@ object RegionsTool : EditorTool {
                 if (area.tags.isNotEmpty()) details += area.tags.joinToString(" ") { "#$it" }
                 if (area.note.isNotEmpty()) details += area.note.take(80)
                 when {
-                    isAsset(area) -> details += "An asset: the asset tool edits it"
+                    isAsset(area) && area.boxes.size < 2 -> details += "An asset: the asset tool edits it; Shift+M adds the selection as a part"
                     area.dim != playerDimension() -> details += "In ${area.world}"
                     boxGizmo.hovered != null || boxGizmo.dragging -> {
                         val face = (boxGizmo.dragged ?: boxGizmo.hovered)!!.face >= 0
@@ -548,6 +589,8 @@ object RegionsTool : EditorTool {
         }
         if (!boxGizmo.dragging && !pointGizmo.dragging) hints.add(0, Hint(ToolStatus.LEFT, if (hovered != null) "select it" else "on an area or a point: select it"))
         if (area != null && !isAsset(area) || point != null) hints += Hint("N", "its panel")
+        if (area != null && SelectionTool.currentLabel() != null) hints += Hint("Shift+M", "add the selection as another box")
+        if (area != null && area.boxes.size > 1) hints += Hint("Shift+Del", "remove this box")
         if (draft == null && area == null && point == null) {
             hints += if (SelectionTool.currentLabel() != null) Hint("M", "new area from the selection") else Hint("Tool 1", "make a selection, then M: a new area")
             hints += Hint("P", "new point where you aim")

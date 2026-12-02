@@ -59,10 +59,10 @@ class Placement(val origin: BlockVector3, val rotate: Int, val position: BlockVe
         p.copy(world = world, x = at.x(), y = at.y(), z = at.z(), yaw = p.yaw?.let(::yaw), data = layout.turned(layout.of(p), p.data, rotate, mirror))
     }
 
-    /** Area [a] where this puts it, in [world]: its boxes, and the yaw fields of its data turned. */
+    /** Area [a] where this puts it, in [world]: its boxes and anchor, and the yaw fields of its data turned. */
     fun area(a: Area, world: String = a.world): Area {
         val layout = Layout.instance
-        return a.copy(world = world, boxes = a.boxes.map(::box), data = layout.turned(layout.of(a), a.data, rotate, mirror))
+        return a.copy(world = world, boxes = a.boxes.map(::box), anchor = a.anchor?.let(::block), data = layout.turned(layout.of(a), a.data, rotate, mirror))
     }
 
     /** A horizontal face mirrored and turned (item frames, paintings); up and down stay. */
@@ -105,9 +105,14 @@ class Placement(val origin: BlockVector3, val rotate: Int, val position: BlockVe
     /** A rotation seen in a mirror that negates x: its turns about y and z go the other way. */
     private fun mirrored(q: Quaternionf) = Quaternionf(q.x, -q.y, -q.z, q.w)
 
-    fun event(kind: RegionCopyEvent.Kind, sourceWorld: World, source: Box, world: World, entities: Map<UUID, UUID>, clipboard: Boolean = false) = RegionCopyEvent(
+    /** The event telling plugins [source] (of which only [parts], when several) went where this puts it. */
+    fun event(
+        kind: RegionCopyEvent.Kind, sourceWorld: World, source: Box, world: World, entities: Map<UUID, UUID>, clipboard: Boolean = false,
+        parts: List<Box> = emptyList(),
+    ) = RegionCopyEvent(
         kind, sourceWorld, bounds(source), world, bounds(box(source)), BlockVector(origin.x(), origin.y(), origin.z()),
         position.subtract(origin).let { BlockVector(it.x(), it.y(), it.z()) }, rotate, entities, mirror, clipboard,
+        if (parts.size > 1) parts.map(::bounds) else emptyList(),
     )
 
     companion object {

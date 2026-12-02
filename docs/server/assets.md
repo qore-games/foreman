@@ -33,11 +33,11 @@ Build the asset in a world (a library world of your own, say), draw an [area](wo
 it `asset` (`set_mark` with `tags`, or `/foreman tag <area> asset`): it is in the library while its world is loaded, as
 `area:<world>/<area>`, the area's note its description, its other tags its tags.
 
-An asset area is its box (the bounds of the area's boxes) with what is in it: the blocks, the entities (item, block and
+An asset area is its box with what is in it: the blocks, the entities (item, block and
 text displays whatever their transformation, the marker entities where plugins keep data in the world, item frames,
 paintings, armor stands, mobs: what a move carries) and the [furniture](../developers/furniture.md). Players, mobs
 that would despawn, and entities that aren't saved with the world (the parts plugins spawn again, like hitboxes) are
-left out.
+left out. An area of several boxes is an asset [in parts](#assets-in-parts).
 
 - `list_assets` gives its size, main blocks, a guessed category, and how many furniture and other displays it holds.
 - `preview_asset` renders it alone, nothing around it. `views: 1` is a thumbnail; renders are kept a minute.
@@ -47,6 +47,41 @@ left out.
 Nothing is saved apart from the world: change the build and the next paste has it (listings and renders within a
 minute).
 
+### Assets in parts
+
+A building pasted on a map with the box it was built in brings that box whole: the library ground it stood on, and air
+wherever the building doesn't fill it, which cuts uneven ground flat, leaves steps at the box's edge and holes beside
+the building. Give the asset's area several boxes instead, its **parts** (the building, its porch, its chimney; the
+ground left out): add a box with `set_mark {name, from, to, add: true}` (`from`/`to` without `add` replaces them all
+with one), or in the mod's [region editor](../client/regions.md#areas) (++shift+m++ adds the selection to the selected
+area, ++shift+delete++ removes the selected box).
+
+Inside the parts everything is the asset's, air included; outside them, in their bounds, nothing is. `paste_asset`
+writes only inside the parts (with `ignore_air: false`, their air too), and copies only what lies in them: entities,
+furniture, block data, points, areas and nested copies between the parts aren't part of it. Listings count, previews and
+`asset_content` (so the mod's ghost) show only what is inside them; the asset's size and its pastes' box (and bottom
+centre) are still the bounds, and `list_assets` says how many parts it has. Each copy records its parts: syncs, deletes,
+fingerprints and `rotate_instance` take only what is in them, never the map's ground around and between them.
+`resize_asset` refuses an asset in parts (change the parts); `define_asset` keeps them when given the asset's own
+bounds, and `fit_asset` cuts each part to what they hold together.
+
+### Anchors
+
+A paste puts the asset's **origin** at its `position`: the bottom centre of the asset's bounds (the block at
+`(size - 1) / 2` on x and z, rounded down, at its floor), unless its area has an **anchor**, a block of its world that
+is its origin whatever its boxes. Changing an asset's boxes would move the bottom centre, and with it where new pastes
+land and where syncs put their copies' content; so when an asset area without an anchor gets other boxes (`set_mark`,
+`claim`, the mod's region editor, `define_asset`, `fit_asset`, `resize_asset`), its old bottom centre becomes its
+anchor first: trimming a building to tight parts never shifts it. (A `define_asset` box that leaves the old one
+altogether, or `plot`, is another build: no anchor is kept.) `move_asset` moves the anchor with the area (and anchors
+an asset a turn would shift by a block).
+
+Set it on purpose with `set_mark {name, anchor: [x, y, z]}` or `define_asset {…, anchor}`: moving it shifts what
+syncs put in the existing copies (their origin stays where it was pasted). It may lie outside the asset's boxes (a
+street level below its lowest part). `list_assets` shows it (`anchor`, and `origin` from the min corner),
+`asset_content` gives `origin`, the mod's placement box and ghost stand on it, and the asset tool marks it. Assets
+without an anchor paste as they always did.
+
 ## Asset content
 
 `asset_content {name, max_blocks?, format?}` reads a schematic or an asset area as a client draws it. Its text is a
@@ -54,15 +89,16 @@ summary (size, block counts, the kinds of blocks, each display); `format: json` 
 
 | Key | |
 |---|---|
-| `asset`, `size` | Its id, `[x, y, z]` |
+| `asset`, `size`, `origin` | Its id, `[x, y, z]`, and the block `paste_asset` puts at its position, from its min corner (its [anchor](#anchors), else its bottom center) |
 | `palette` | The block states it holds (`minecraft:oak_stairs[facing=north,…]`) |
 | `blocks` | A flat list, four numbers a block: `x, y, z` from its min corner, and the index of its state in `palette`. Only blocks that aren't air with a face in the open: those whose six neighbours are full blocks are left out. Barriers, light blocks and structure voids are left out too (they draw nothing) |
 | `listed`, `hidden`, `total`, `truncated` | Blocks listed, left out as enclosed, that aren't air; `truncated` when the list stopped at `max_blocks` (default and at most 30,000) |
+| `parts` | An asset [in parts](#assets-in-parts): its boxes, `[x1, y1, z1, x2, y2, z2]` from its min corner (only what is inside them is listed) |
 | `displays` | Its item, block and text displays: `type`, `pos` (from its min corner), `yaw`, `pitch`, `transformation` (`translation`, `left_rotation`, `scale`, `right_rotation`), `billboard`; an item display's `item` (`id[components]`, as commands write it), `model` and `item_display`; a block display's `block`; a text display's `text` (a JSON component), `line_width`, `background`, `opacity`, `shadow`, `see_through`, `default_background`, `alignment` |
 
-Everything is as saved: `paste_asset` turns it about its bottom center (the block at `(size - 1) / 2` on x and z,
-rounded down, at its floor), blocks with their states turned as WorldEdit turns them, displays about the center of
-that block with their yaw turned; a [mirrored](#mirrored-pastes) paste flips it about the same block first. A read is kept 10 seconds (a moved or resized area is read again at once).
+Everything is as saved: `paste_asset` turns it about its `origin` (its bottom center, the block at `(size - 1) / 2` on
+x and z, rounded down, at its floor, or its [anchor](#anchors)), blocks with their states turned as WorldEdit turns them,
+displays about the center of that block with their yaw turned; a [mirrored](#mirrored-pastes) paste flips it about the same block first. A read is kept 10 seconds (a moved or resized area is read again at once).
 
 ## Defining asset areas
 
@@ -75,7 +111,7 @@ gives an existing one a new box, tags and note:
   form rows from the north-west corner of the world's asset areas, on the floor of the lowest one: the first spot,
   row by row (north to south) then west to east, that keeps 8 blocks from every area of the world, in rows 256 blocks
   long. In a world without asset areas, the box stays where you gave it.
-- `resize_asset` sets the box, nothing else: the build stays where it is.
+- `resize_asset` sets the box, nothing else: the build stays where it is. It refuses an asset [in parts](#assets-in-parts).
 
 Each is an undo step. With `format: json` they answer `{id, box: [x1, y1, z1, x2, y2, z2]}`.
 
@@ -92,8 +128,10 @@ Each is an undo step. With `format: json` they answer `{id, box: [x1, y1, z1, x2
   transformation: the turn of their yaw turns the whole model, tilted ones included. Furniture plugins follow through
   [`RegionCopyEvent`](../developers/asset-library.md);
 - the points (their exact position turned like an entity's, their yaw too), the other areas and the
-  [instances](#instances) lying inside the box (their box, points and the blocks they wrote turned), then the area
+  [instances](#instances) lying inside the box (their box, parts, points and the blocks they wrote turned), then the area
   itself.
+
+An asset [in parts](#assets-in-parts) moves with its whole box: the library ground between its parts goes along.
 
 It refuses a destination that overlaps another asset area or a claim (the areas moving with it, and those the box stands
 in, aside) and boxes bigger than `limits.max-edit-blocks`. One undo step moves it all back.
@@ -136,9 +174,11 @@ names other blocks or entities still names the old ones: plugins fix theirs on
 
 Every `paste_asset` records an instance in the world it pastes into, kept in the world's data like its areas (and in
 `/foreman world export`): its id (`<asset>-<n>`, unique in the world), the asset, the area it came from, where its
-bottom centre went and how it turned and [mirrored](#mirrored-pastes), the box it occupies, the points and areas it
-brought, its entities (the asset's UUID → the copy's), who pasted it when, the blocks it wrote (the asset's blocks that
-aren't air, placed: a bit per block of its box, deflated), and a [fingerprint](#changed-copies) of what it left. The
+bottom centre went and how it turned and [mirrored](#mirrored-pastes), the box it occupies and its
+[parts](#assets-in-parts), the points and areas it brought, its entities (the asset's UUID → the copy's), who pasted it
+when, the blocks it wrote (the asset's blocks that aren't air, placed, plus the air of its parts when the paste wrote
+air, `ignore_air: false`: a bit per block of its box, deflated), whether it wrote air (`air`: its syncs do the same),
+and a [fingerprint](#changed-copies) of what it left. The
 entities it pasted carry the persistent data `foreman:instance` = its id. Undoing the paste removes the instance.
 
 | | |
@@ -150,16 +190,16 @@ entities it pasted carry the persistent data `foreman:instance` = its id. Undoin
 | `detach_instance` | Detaches a copy, reversibly: syncs leave it as it is ([detached copies](#detached-copies)) |
 | `attach_instance` | Makes a detached copy follow its asset again; `sync: true` syncs it now |
 | `forget_instance` | Forgets a copy and those nested in it: their records and their entities' tag go, what they pasted stays as plain content |
-| `delete_instance` | Removes the copy and only it, with the copies nested in it: the blocks they wrote become air (the ground it was pasted on, and other blocks they didn't write, stay), their tagged entities go (furniture through its plugin), with their block data, the points and areas they brought and their records |
-| `rotate_instance` | Turns the copy in place, 90, 180 or 270° about the bottom centre of its box, with everything in the box, as [`move_asset`](#moving-an-asset) does (the copies nested in it go along); the records follow (rotation, box, points, blocks written, fingerprints). Refused when the turned box lands on another asset area or claim |
+| `delete_instance` | Removes the copy and only it, with the copies nested in it: the blocks they wrote become air (the ground it was pasted on, what lies between its parts, and other blocks they didn't write, stay), their tagged entities go (furniture through its plugin), with their block data, the points and areas they brought and their records |
+| `rotate_instance` | Turns the copy in place, 90, 180 or 270° about the bottom centre of its box, with everything in the box (in its parts only, for an asset [in parts](#assets-in-parts): the ground between them stays, what the parts leave becomes air), as [`move_asset`](#moving-an-asset) does (the copies nested in it go along); the records follow (rotation, box, parts, points, blocks written, fingerprints). Refused when the turned box lands on another asset area or claim |
 
 Each one that changes something is one undo step, `sync_asset` too whatever the worlds it syncs in. With `format:
 json`, an instance is `{id, world, dim, asset, source?: {world, area}, origin, rotate, mirror, detached, parent?, box,
-points: [{name, type, kind, position: [x, y, z], yaw?, pitch?}], written, areas, entities, created, by}` (`written`:
-how many blocks it wrote, absent for a paste recorded before Foreman kept them: such a copy is deleted without its
-blocks); `delete_instance` answers `{deleted: id, instances: [ids]}`, the others the instance as it is now. The client
-draws them (bridge layer `instances`, with `parent`, `mirror` and `detached`): detached copies grey, nested ones
-thinner.
+parts?, air, points: [{name, type, kind, position: [x, y, z], yaw?, pitch?}], written, areas, entities, created, by}`
+(`parts`: its boxes, only when it has several; `written`: how many blocks it wrote, absent for a paste recorded before
+Foreman kept them: such a copy is deleted without its blocks); `delete_instance` answers `{deleted: id, instances:
+[ids]}`, the others the instance as it is now. The client draws them (bridge layer `instances`, with `parent`, `mirror`,
+`detached` and `parts`): detached copies grey, nested ones thinner, parts inside their box.
 
 ### Nested copies
 
@@ -169,6 +209,11 @@ instance of its own asset (the apartment), its id `<building copy>/<its id in th
 box, rotation and mirror the building's placement composed with its own, its entities tagged with its id, its points and
 areas (those named after it) its own. Deeper nesting works the same way (`town-1/house-1/flat-2`). The building copy's
 own points, areas, entities and fingerprint leave out its children's.
+
+A copy lies in the building when everything its paste wrote is inside the building's [parts](#assets-in-parts) (a copy
+pasted without its air leaves the air of its box out), or, for one that doesn't know what it wrote, when its parts are
+inside them. The same rule says which copies `move_asset`, `rotate_instance` and a cut carry, and which a clipboard
+copies.
 
 - A detached instance in the building is plain building content in the copies (it no longer follows its asset), and a
   copy nested under one joins its path with `.` (`house-1/flat-3.lamp-1`).
@@ -181,19 +226,20 @@ own points, areas, entities and fingerprint leave out its children's.
 
 `sync_asset {asset}` makes every copy of an asset follow it once you changed it: each of its instances in the loaded
 worlds (or `world`), nested ones included, is removed with the copies nested in it and the asset pasted again in its
-place, under its id, at its rotation and mirror; the copies nested in it are made again from the asset's current inner
-instances. A nested copy is pasted again inside its own box: the rest of the copy holding it doesn't change. It skips,
-and lists with the reason:
+place, under its id, at its rotation and mirror, as it was pasted (inside its parts, writing the asset's air when the
+paste did); the copies nested in it are made again from the asset's current inner instances. A nested copy is pasted
+again inside its own box: the rest of the copy holding it doesn't change. It skips, and lists with the reason:
 
 - detached copies;
 - copies [changed since their paste](#changed-copies), or with copies nested in them changed, unless `force: true`
   (their changes are lost);
 - copies lying in the asset's own area;
-- nested copies whose asset changed size since: it would spill out of its place (sync the asset holding it);
+- nested copies whose asset changed size or parts since: it would spill out of its place (sync the asset holding it);
 - copies in worlds that aren't loaded (`list_instances` and `sync_asset` see the loaded worlds only).
 
 A copy nested in another one being synced is made again with it. A sync takes out what pastes wrote, so blocks added
-by hand where the asset has air stay. It answers what it synced (with the nested copies
+by hand where the asset has air stay, unless the paste wrote air; what lies outside the parts is never touched. It
+answers what it synced (with the nested copies
 made again), what it skipped and why; `format: json` gives `{asset, synced: [{id, world, children}], covered: [{id,
 world, with}], skipped: [{id, world, reason}], blocks}`. The asset's world must be loaded (`open_asset_source` loads it
 when a plugin loads worlds for Foreman). `sync_instance {id}` does the same for one copy, and refuses one it would skip.
@@ -205,7 +251,7 @@ and the furniture is placed: the blocks it wrote with their states and their [bl
 UUIDs it holds aside: an undo puts furniture back as other entities), and its own entities (type, position, yaw and
 pitch, a fixed display's whole pose however it is split between its yaw and its transformation, what a display shows;
 only the block of one that physics moves, a boat, a minecart or an armor stand with gravity, which settles after the paste),
-the boxes of the copies nested in it left out (a nested copy's sync doesn't make its parent look changed). A copy whose fingerprint no longer matches
+the parts of the copies nested in it left out (a nested copy's sync doesn't make its parent look changed). A copy whose fingerprint no longer matches
 was changed: `instance_info` says so, syncs skip it unless `force`. Syncs, `attach_instance`, moves and turns take the
 fingerprint again (a copy moved while changed stays changed).
 
@@ -216,14 +262,15 @@ Not counted as changes: block state properties that change without anyone editin
 `instrument`, `thickness`, `bottom`, `leaves`, `side_chain`, the sides fences, panes, bars, walls, redstone wire, fire,
 chorus plants and mushroom blocks connect on, a tripwire's and a hook's `attached`, a chest's `type`), mobs, entities'
 persistent data. Not seen: blocks placed where the asset has air
-(the paste didn't write them), entities nobody tagged (placed by hand afterwards). A plugin that changes its blocks'
+(the paste didn't write them, unless it wrote air), anything outside its parts, entities nobody tagged (placed by hand
+afterwards). A plugin that changes its blocks'
 data or its furniture's display over time makes copies look changed. Copies pasted before Foreman took fingerprints
 are never counted as changed.
 
 ### Detached copies
 
 `detach_instance` keeps the copy recorded, with its areas, points and entities, flagged `detached`: syncs never touch
-it, and a sync of the copy it is nested in keeps its box exactly as it is (blocks, block data, entities). Listings show
+it, and a sync of the copy it is nested in keeps its box (its parts) exactly as it is (blocks, block data, entities). Listings show
 it, the client draws it grey. Change it by hand at will. `attach_instance` makes it follow its asset again: what it
 holds then counts as unchanged, so its next sync replaces it (`sync: true` syncs it now). The copies nested in a
 detached copy still follow their own assets: detach them too to keep them. `forget_instance` drops the records instead
@@ -246,7 +293,7 @@ mirror for free.
 ### Points and areas in assets
 
 Pasting an asset area also makes, in the target world, the [points](world-context.md) and the areas lying inside the
-asset's box (the asset's own area aside), turned with the paste: areas are named `<instance>/<name>` and lose the
+asset's box (inside its [parts](#assets-in-parts); the asset's own area aside), turned with the paste: areas are named `<instance>/<name>` and lose the
 `asset` tag, points belong to the build `<instance>/<their build>` (`<instance>` when they had none). They are the
 instance's: undo removes them with it.
 

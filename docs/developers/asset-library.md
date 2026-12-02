@@ -19,6 +19,7 @@ and the entities, before Foreman asks the [furniture provider](furniture.md) abo
 | `origin`, `offset`, `rotation`, `mirror` | The transform: the block at `p` went to `origin + offset + turn(mirror(p - origin))`, `mirror` negating x when `mirror` is true (a [mirrored paste](../server/assets.md#mirrored-pastes): east and west swap), `turn` clockwise seen from above by `rotation` (0, 90, 180, 270; 90 maps `(dx, dz)` to `(-dz, dx)`) |
 | `block(x, y, z)`, `position(x, y, z)`, `yaw(yaw)`, `face(face)` | That transform for a block, an entity's position (about the centre of the `origin` block), its yaw (`-yaw + rotation` when mirrored) and a face (`north`, `north_east`…; up and down stay). Use them rather than your own arithmetic: they follow the mirror |
 | `clipboard` | A paste of a [clipboard](../server/assets.md#clipboards): of a copy taken earlier, not of what `source` holds now (below) |
+| `parts`, `carried(x, y, z)` | An asset [in parts](../server/assets.md#assets-in-parts) is copied or turned inside its boxes only: `parts` lists them (`BoundingBox`es of `source`, empty when all of `source` was carried), `carried` tells whether a source block was. What lies between them stayed where it was: leave your data there alone |
 | `entities` | The source's entities → the destination's. A move teleports them: each maps to itself, except in the `MOVE` back of an undo, where an entity an undo put back since (as another entity) maps from the one recorded, which block data put back still names, to the one it is now. A paste spawns copies. Entities Foreman didn't carry over (furniture the provider placed again) aren't in it |
 
 An undo of a move fires a `MOVE` back. Block data was copied as it is: entries that name blocks or entities still name
@@ -103,7 +104,8 @@ another name: map them to yours. Called on the main thread; Foreman waits up to 
 ## Instances
 
 `ForemanWorlds.instances(world)` gives the [instances](../server/assets.md#instances) of a world: each paste of an
-asset, with its asset and source area, origin, rotation, `mirror`, box, points, areas and entities, the copy it is
+asset, with its asset and source area, origin, rotation, `mirror`, box, `parts` (its boxes: one, the box, unless it
+was pasted from an asset [in parts](../server/assets.md#assets-in-parts)), points, areas and entities, the copy it is
 nested in (`parent`, null at the top: a [nested copy](../server/assets.md#nested-copies)'s id is `<parent>/<its own>`)
 and whether it is `detached`. Pasted entities carry the persistent data `foreman:instance` (a string, the id of the
 instance they belong to, a nested copy's for its own). `WorldDataChangeEvent` announces their changes with the part

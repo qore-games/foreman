@@ -29,7 +29,7 @@ import java.util.Base64
 data class LibraryAsset(
     val id: String, val source: String = "file", val world: String? = null, val size: List<Int> = emptyList(),
     val tags: List<String> = emptyList(), val description: String = "", val category: String? = null,
-    val blocks: List<String> = emptyList(), val furniture: Int = 0, val displays: Int = 0,
+    val blocks: List<String> = emptyList(), val furniture: Int = 0, val displays: Int = 0, val origin: List<Int> = emptyList(),
 ) {
     val isArea get() = source == "area"
 
@@ -43,6 +43,11 @@ data class LibraryAsset(
     val sizeY get() = size.getOrElse(1) { 1 }
     val sizeZ get() = size.getOrElse(2) { 1 }
     val sizeLabel get() = if (size.size == 3) "$sizeX×$sizeY×$sizeZ" else "?"
+
+    /** The block a paste puts at its position, from its min corner: its anchor, else its bottom center. */
+    val originX get() = origin.getOrNull(0) ?: ((sizeX - 1) / 2)
+    val originY get() = origin.getOrNull(1) ?: 0
+    val originZ get() = origin.getOrNull(2) ?: ((sizeZ - 1) / 2)
 
     /** Whether it has [query] (lowercase) in its name, world, tags, blocks, category or description. */
     fun matches(query: String) = query.isEmpty() || id.lowercase().contains(query) || description.lowercase().contains(query) ||
@@ -151,7 +156,9 @@ object Library {
     private fun fromArea(area: Area): LibraryAsset {
         val boxes = area.blockBoxes
         val size = listOf(boxes.maxOf { it.maxX } - boxes.minOf { it.minX } + 1, boxes.maxOf { it.maxY } - boxes.minOf { it.minY } + 1, boxes.maxOf { it.maxZ } - boxes.minOf { it.minZ } + 1)
-        return LibraryAsset("area:${area.world}/${area.name}", "area", area.world, size, area.tags, area.note)
+        val min = listOf(boxes.minOf { it.minX }, boxes.minOf { it.minY }, boxes.minOf { it.minZ })
+        val origin = area.anchor?.takeIf { it.size == 3 }?.let { a -> a.indices.map { a[it] - min[it] } }.orEmpty()
+        return LibraryAsset("area:${area.world}/${area.name}", "area", area.world, size, area.tags, area.note, origin = origin)
     }
 
     /** The thumbnail of [asset] (asked for when missing: call it for the cards in view only). */

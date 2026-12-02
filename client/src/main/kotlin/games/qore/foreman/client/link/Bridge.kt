@@ -50,6 +50,7 @@ data class AreaLock(val name: String, val uuid: String = "", val since: Long = 0
 data class Area(
     val name: String, val world: String, val dim: String, val boxes: List<List<Int>>, val kind: String? = null, val note: String = "", val theme: String = "",
     val tags: List<String> = emptyList(), @SerialName("locked_by") val lock: AreaLock? = null, val data: JsonObject = JsonObject(emptyMap()),
+    val anchor: List<Int>? = null,
 ) {
     val blockBoxes get() = boxes.map { BlockBox.of(it[0], it[1], it[2], it[3], it[4], it[5]) }
     val isPoint get() = boxes.size == 1 && boxes[0].let { it[0] == it[3] && it[1] == it[4] && it[2] == it[5] }
@@ -98,9 +99,12 @@ data class InstanceSource(val world: String = "", val area: String = "")
 data class AssetInstance(
     val id: String, val world: String = "", val dim: String = "", val asset: String = "", val source: InstanceSource? = null, val box: List<Int>,
     val rotate: Int = 0, val points: List<InstancePoint> = emptyList(), val created: kotlinx.serialization.json.JsonElement? = null, val by: String = "",
-    val mirror: Boolean = false, val detached: Boolean = false, val parent: String? = null,
+    val mirror: Boolean = false, val detached: Boolean = false, val parent: String? = null, val parts: List<List<Int>> = emptyList(),
 ) {
     val blockBox get() = BlockBox.of(box[0], box[1], box[2], box[3], box[4], box[5])
+
+    /** The boxes it is made of when there are several (a paste of an asset area's parts), else none. */
+    val partBoxes get() = parts.filter { it.size == 6 }.map { BlockBox.of(it[0], it[1], it[2], it[3], it[4], it[5]) }
 
     /** Whether it is in [dimension] (by its world when the server didn't say its dimension). */
     fun inDimension(dimension: String) = if (dim.isNotEmpty()) dim == dimension else world.isNotEmpty() && world == Bridge.world

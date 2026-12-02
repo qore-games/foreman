@@ -91,7 +91,7 @@ object Clipboards {
         val points = worlds.points(world.name).filter { it.inside(box) }
         if (points.isNotEmpty()) worlds.removePoints(world.name) { it in points }
         areas.forEach { worlds.remove(it.name, world.name) }
-        val instances = worlds.instances(world.name).filter { box.containsBox(it.box) }
+        val instances = worlds.instances(world.name).filter { it.nestsIn(listOf(box)) }
         worlds.removeInstances(world.name, instances.map { it.id })
         change.restores += Runnable {
             if (Bukkit.getWorld(world.name) == null) return@Runnable

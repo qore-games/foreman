@@ -31,6 +31,9 @@ import java.util.UUID
  * A [clipboard] paste copies the box as it was copied, maybe long before: the source may have changed or been cut
  * since, and its world unloaded ([sourceWorld] is then [world]). Read what you need from what the paste carried (the
  * destination's blocks and block data, the copies in [entities]), [source] only for its coordinates.
+ *
+ * An asset of several boxes (its [parts]) is copied or turned inside them only: what lies in [source] between them
+ * stayed where it was and wasn't copied ([carried] tells a block).
  */
 class RegionCopyEvent @JvmOverloads constructor(
     val kind: Kind,
@@ -51,8 +54,16 @@ class RegionCopyEvent @JvmOverloads constructor(
     val mirror: Boolean = false,
     /** A paste of a clipboard: of a copy taken earlier, not of what [source] holds now. */
     val clipboard: Boolean = false,
+    /** The boxes of [source] that were carried, when only those were (max corners exclusive); empty: all of [source]. */
+    val parts: List<BoundingBox> = emptyList(),
 ) : Event() {
     enum class Kind { PASTE, MOVE }
+
+    /** Whether the source block at [x], [y], [z] was carried: it is in [source], and in one of [parts] when there are some. */
+    fun carried(x: Int, y: Int, z: Int): Boolean {
+        fun BoundingBox.has() = contains(x + 0.5, y + 0.5, z + 0.5)
+        return source.has() && (parts.isEmpty() || parts.any { it.has() })
+    }
 
     /** Where the source block at [x], [y], [z] went. */
     fun block(x: Int, y: Int, z: Int): BlockVector {

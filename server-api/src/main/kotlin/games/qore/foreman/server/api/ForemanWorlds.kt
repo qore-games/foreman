@@ -89,7 +89,8 @@ class WorldPoint(
  * carries the persistent data `foreman:instance` = [id]), when ([created], epoch ms) and by whom ([by]: a player's name
  * or `console`). A copy pasted inside another as part of its asset is nested: its id is `<parent id>/<its own>`, its
  * [parent] the copy holding it. [mirror]: mirrored east–west before the turn. [detached]: it no longer follows its
- * asset (syncs leave it as it is).
+ * asset (syncs leave it as it is). [parts]: the boxes it is made of (an asset area of several boxes: it was pasted only
+ * inside them, what lies between them in [box] isn't its), else [box] alone.
  */
 class WorldInstance @JvmOverloads constructor(
     val id: String,
@@ -110,6 +111,7 @@ class WorldInstance @JvmOverloads constructor(
     val mirror: Boolean = false,
     val parent: String? = null,
     val detached: Boolean = false,
+    val parts: List<BoundingBox> = listOf(box),
 )
 
 /** Something Foreman keeps in [world] changed ([part]). Fired on the main thread, after the change is saved. */

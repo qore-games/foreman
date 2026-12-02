@@ -22,6 +22,7 @@ import games.qore.foreman.server.world.Chunks
 import games.qore.foreman.server.world.Clipboards
 import games.qore.foreman.server.world.Snapshots
 import games.qore.foreman.server.world.Sync
+import games.qore.foreman.server.world.has
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer
 import org.bukkit.Material
 import org.bukkit.block.data.BlockData
@@ -60,12 +61,13 @@ object AssetContentTools {
                 "or to read it without a render: size, a palette of block states, the blocks that aren't air and have a face " +
                 "in the open (those enclosed by full blocks are left out and counted), and its display entities (item, block, " +
                 "text) with their pose. Positions are from its min corner as saved; paste_asset turns it about its bottom " +
-                "center. Text gives a summary, json everything. `clipboard` reads your clipboard (copy_region).",
+                "center, or its anchor (`origin`). An asset area of several boxes holds only what is inside them (its parts, listed too). Text gives " +
+                "a summary, json everything. `clipboard` reads your clipboard (copy_region).",
             schema {
                 string("name", "Asset name or area id from list_assets, or clipboard")
                 int("max_blocks", "Most blocks listed (default and at most $MAX_BLOCKS): past it the list stops and says truncated", required = false)
                 enum("format", listOf("text", "json"), "text (default): a summary; json: {asset, size, palette, blocks: flat [x, y, z, " +
-                    "palette index, …], listed, hidden, total, truncated, displays: [{type: item|block|text, pos, yaw, pitch, " +
+                    "palette index, …], listed, hidden, total, truncated, origin: [x, y, z] (the block paste_asset puts at its position, from the min corner), parts?: [[x1, y1, z1, x2, y2, z2]] (several only), displays: [{type: item|block|text, pos, yaw, pitch, " +
                     "transformation, billboard, item?, model?, item_display?, block?, text?, line_width?, background?, opacity?, " +
                     "shadow?, see_through?, default_background?, alignment?}]}", required = false)
             },
@@ -100,21 +102,30 @@ object AssetContentTools {
         return ToolResult.text(if (json) content.toString() else summary(content))
     }
 
+    /** An asset area: the blocks and displays of its parts, the parts themselves when there are several. */
     private fun readArea(plugin: Foreman, area: Area, max: Int): JsonObject {
         val world = AreaAssets.world(area)
         val box = area.bounds.requireVolume(plugin.limits.maxEditBlocks.toLong(), "asset_content")
+        val parts = area.boxes
         Chunks.loadEntities(world, listOf(box))
-        val (snapshots, displays) = Sync.main { Snapshots(world, box.min.x(), box.min.z(), box.max.x(), box.max.z()).load() to poses(world, box) }
+        val (snapshots, displays) = Sync.main { Snapshots(world, box.min.x(), box.min.z(), box.max.x(), box.max.z()).load() to poses(world, box, parts) }
         return JsonObject().apply {
             addProperty("asset", AreaAssets.id(area))
-            blocks(this, box.sizeX, box.sizeY, box.sizeZ, max) { x, y, z -> snapshots.data(box.min.x() + x, box.min.y() + y, box.min.z() + z) }
+            add("origin", vec(AreaAssets.origin(area).subtract(box.min)))
+            blocks(this, box.sizeX, box.sizeY, box.sizeZ, max) { x, y, z ->
+                val at = box.min.add(x, y, z)
+                if (parts.has(at.x(), at.y(), at.z())) snapshots.data(at.x(), at.y(), at.z()) else null
+            }
+            if (parts.size > 1) add("parts", JsonArray().apply {
+                parts.forEach { p -> add(JsonArray().apply { listOf(p.min.subtract(box.min), p.max.subtract(box.min)).forEach { v -> add(v.x()); add(v.y()); add(v.z()) } }) }
+            })
             add("displays", displays)
         }
     }
 
-    /** The displays of [box] (and their riders) with their pose from its min corner, as `displays` says them. Main thread. */
-    fun poses(world: org.bukkit.World, box: Box): JsonArray = JsonArray().apply {
-        AreaAssets.displays(world, box).flatMap { listOf(it) + riders(it) }.distinctBy { it.uniqueId }.mapNotNull { display(it, box.min) }.forEach(::add)
+    /** The displays of [box] (and their riders) in its [parts], with their pose from its min corner, as `displays` says them. Main thread. */
+    fun poses(world: org.bukkit.World, box: Box, parts: List<Box> = listOf(box)): JsonArray = JsonArray().apply {
+        AreaAssets.displays(world, box, parts).flatMap { listOf(it) + riders(it) }.distinctBy { it.uniqueId }.mapNotNull { display(it, box.min) }.forEach(::add)
     }
 
     /** A clipboard: its blocks as copied, its displays as they were then ([Clipboards.Clip.displays]). */
@@ -124,6 +135,7 @@ object AssetContentTools {
         val d = clipboard.dimensions
         return JsonObject().apply {
             addProperty("asset", Clipboards.ASSET)
+            add("origin", vec(clip.copy.origin.subtract(min)))
             blocks(this, d.x(), d.y(), d.z(), max) { x, y, z ->
                 val state = clipboard.getBlock(min.add(x, y, z))
                 if (state.blockType.material.isAir) null else BukkitAdapter.adapt(state)
@@ -142,6 +154,7 @@ object AssetContentTools {
         val d = clipboard.dimensions
         return JsonObject().apply {
             addProperty("asset", asset.name)
+            add("origin", vec(AreaAssets.origin(Box(min, region.maximumPoint)).subtract(min)))
             blocks(this, d.x(), d.y(), d.z(), max) { x, y, z ->
                 val state = clipboard.getBlock(min.add(x, y, z))
                 if (state.blockType.material.isAir) null else BukkitAdapter.adapt(state)
@@ -203,6 +216,8 @@ object AssetContentTools {
         out.addProperty("total", total)
         out.addProperty("truncated", listed < total - hidden)
     }
+
+    private fun vec(v: BlockVector3) = JsonArray().apply { add(v.x()); add(v.y()); add(v.z()) }
 
     private fun riders(e: org.bukkit.entity.Entity): List<Display> = e.passengers.filterIsInstance<Display>().flatMap { listOf(it) + riders(it) }
 
@@ -323,7 +338,9 @@ object AssetContentTools {
         val total = c.get("total").asInt
         val hidden = c.get("hidden").asInt
         return buildString {
-            append("${c.get("asset").asString}: ${size.joinToString("x")}, $total blocks (${total - hidden} with a face in the open, $hidden enclosed)")
+            append("${c.get("asset").asString}: ${size.joinToString("x")}")
+            c.getAsJsonArray("parts")?.let { parts -> append(" in ${parts.size()} parts (only what is inside them is the asset)") }
+            append(", $total blocks (${total - hidden} with a face in the open, $hidden enclosed)")
             if (c.get("truncated").asBoolean) append(", ${c.get("listed").asInt} listed by json (max_blocks)")
             if (palette.isNotEmpty()) append("; ${palette.size} blocks: ${palette.take(12).joinToString(", ")}" + if (palette.size > 12) ", …" else "")
             append(". ${displays.size} display${if (displays.size == 1) "" else "s"}")
@@ -333,6 +350,9 @@ object AssetContentTools {
                 append("\n  ${d.get("type").asString} $what at [$pos] yaw ${d.get("yaw").asDouble.toInt()} pitch ${d.get("pitch").asDouble.toInt()}")
             }
             if (displays.size > 20) append("\n  … ${displays.size - 20} more")
+            c.getAsJsonArray("origin")?.map { it.asInt }?.let { o ->
+                if (o != listOf((size[0] - 1) / 2, 0, (size[2] - 1) / 2)) append("\nIts anchor, the block paste_asset puts at its position: [${o.joinToString(", ")}] from its min corner.")
+            }
             append("\nPositions are from the min corner as saved. format json gives every block and pose.")
         }
     }

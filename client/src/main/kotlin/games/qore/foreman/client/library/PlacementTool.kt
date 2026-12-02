@@ -111,10 +111,10 @@ object PlacementTool : Placing {
         turns = (turns + quarters).mod(4)
     }
 
-    /** The blocks [asset] fills with its bottom center at [at], turned: what `paste_asset` returns. */
+    /** The blocks [asset] fills with its origin (its bottom center, or its anchor) at [at], turned: what `paste_asset` returns. */
     fun footprint(asset: LibraryAsset, at: BlockPos, turns: Int): BlockBox {
-        var x0 = -(asset.sizeX - 1) / 2
-        var z0 = -(asset.sizeZ - 1) / 2
+        var x0 = -asset.originX
+        var z0 = -asset.originZ
         var x1 = x0 + asset.sizeX - 1
         var z1 = z0 + asset.sizeZ - 1
         repeat(turns) {
@@ -123,7 +123,8 @@ object PlacementTool : Placing {
             val (c, d) = -z1 to x1
             x0 = a; z0 = b; x1 = c; z1 = d
         }
-        return BlockBox.of(at.x + x0, at.y, at.z + z0, at.x + x1, at.y + asset.sizeY - 1, at.z + z1)
+        val y0 = at.y - asset.originY
+        return BlockBox.of(at.x + x0, y0, at.z + z0, at.x + x1, y0 + asset.sizeY - 1, at.z + z1)
     }
 
     override fun place() = paste()

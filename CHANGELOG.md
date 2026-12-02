@@ -47,6 +47,24 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
   its source may have changed, been cut or unloaded since (read what the paste carried, `source` for its coordinates).
 - **Pastes carry marker entities** (where plugins keep data in the world, such as placed lights) besides displays and
   furniture.
+- **Assets in parts.** An asset area of several boxes is the union of them, its parts (a building and its porch, the
+  library ground they stood on left out): inside them everything is the asset's, air included, outside them nothing is.
+  Pastes write only inside the parts, so a building on uneven map ground keeps the ground around and between them (no
+  cut terrain, steps or holes at its box's edge); copies, listings, previews and `asset_content` (the mod's ghost) take
+  only what is in them. Each copy records its parts, and whether its paste wrote air (`ignore_air: false`, then recorded
+  as written): syncs paste the same way (an asset's block turned to air goes on the map too, a hand edit in a part marks
+  the copy changed), and syncs, deletes, fingerprints and `rotate_instance` never touch what lies outside its parts.
+  `set_mark {add: true}` adds a box to an area; in the mod's region editor ++shift+m++ adds the selection to the
+  selected area and ++shift+delete++ removes a box (an asset's boxes are edited there once it has two); the asset tool
+  and the copies layer draw the parts. `RegionCopyEvent.parts` (and `carried`) and `WorldInstance.parts` tell plugins.
+  A copy lies in an asset (nested in its pastes, carried by moves, cuts and clipboards) when everything it wrote is
+  inside the asset's parts, not only its whole recorded box.
+- **Asset anchors.** An asset area may have an anchor, the block its pastes put at their position (else the bottom
+  centre of its bounds, as before). Changing an asset's boxes (`set_mark`, `claim`, the region editor, `define_asset`,
+  `fit_asset`, `resize_asset`) anchors it at its old bottom centre first, so trimming it to tight parts moves neither
+  new pastes nor its copies at their next sync; `move_asset` carries the anchor. `set_mark` and `define_asset` take
+  `anchor` to set it on purpose; `list_assets` (`anchor`, `origin`) and `asset_content` (`origin`) show it, the mod's
+  placement box and ghost stand on it and the asset tool marks it.
 - **World objects.** Plugins declare the kinds of things they draw with entities (`ForemanObjects` in
   `foreman-server-api`: a point placed by one anchor, or a line by its two ends, with typed fields like layout types and
   a handler that finds, makes, changes and removes them), and builders edit them without Foreman knowing what they

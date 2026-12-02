@@ -51,7 +51,7 @@ Click an asset to select it (the one you look at, or the one you stand in):
 
 | | |
 |---|---|
-| Drag a face knob | Resizes its box, by whole blocks. Only the box changes: what the world holds stays |
+| Drag a face knob | Resizes its box, by whole blocks. Only the box changes: what the world holds stays, and so does where its pastes land (its [anchor](../server/assets.md#anchors), marked on the selected asset). An asset in [parts](../server/assets.md#assets-in-parts) (drawn inside its box) has its parts resized in the [region editor](regions.md#areas) instead |
 | Drag an arrow | Moves it **with everything in it**: blocks and their data, entities (furniture, displays… keeping their identity), its points, the areas and copies inside it. A move of more than 50,000 blocks asks first: right click goes ahead, left click or ++esc++ puts it back |
 | ++r++ | Turns it a quarter clockwise in place, content and all (asks first when big) |
 | ++f++ | Fits its box to its content, a block around |
@@ -67,7 +67,8 @@ area** (deletes the area only: the build stays in the world), its page in the li
 
 The server remembers each paste of an asset: its copy's box, the asset and area it came from, its turn, the points it
 brought, who pasted it and when. The **Pasted copies** overlay (hub, Overlays) draws them, dimmer than the areas,
-labelled `asset · turn · who`, their points as small markers with their names; the asset tool always shows them.
+labelled `asset · turn · who`, their [parts](../server/assets.md#assets-in-parts) thinner inside their box, their
+points as small markers with their names; the asset tool always shows them.
 
 With the asset tool, click a copy to select it (the one you look at, or the one you stand in). Its keys work on the
 selected copy, else on the one you look at:
@@ -117,7 +118,7 @@ library to pick another):
 
 | | |
 |---|---|
-| Look at a block | The asset's box follows: its bottom center on the face you look at, however far. An arrow on the ground shows where its front faces |
+| Look at a block | The asset's box follows: its bottom center (or its [anchor](../server/assets.md#anchors)) on the face you look at, however far. An arrow on the ground shows where its front faces |
 | Scroll, ++r++ | Turn it a quarter (it starts with its front toward you) |
 | Right click | Pin it where it is: the gizmo appears, drag an arrow or a square to nudge it a block at a time (scroll while dragging: one more block) |
 | Right click again, ++enter++ | Paste it. ++enter++ pastes at once, pinned or not |
@@ -137,7 +138,8 @@ little smaller than a block, so you tell it from the world. The ghost exists onl
 players never see it) and goes when you leave the tool or pick another asset.
 
 The server sends the asset's content when the tool starts (`asset_content`): its blocks with a face in the open (those
-buried inside full blocks don't show anyway), its displays. Up to 5,000 such blocks make a ghost; a bigger asset shows
+buried inside full blocks don't show anyway), its displays; for an asset in [parts](../server/assets.md#assets-in-parts),
+only what is inside them (all the paste writes). Up to 5,000 such blocks make a ghost; a bigger asset shows
 its box only, and the tool says so. The ghost isn't see-through: what stands where it goes shows through its gaps only.
 A plugin older than the mod has no `asset_content`: the tool says so and shows the box.
 

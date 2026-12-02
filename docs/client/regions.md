@@ -37,7 +37,9 @@ keys do. It needs the Foreman plugin on the server: without it the tool is greye
 | ++n++ | The panel of the selected area or point, or of the new one |
 | ++m++ | A new area of your [selection](selection.md) (Foreman's, else WorldEdit's): its panel opens. Without a selection the panel says so, with a button to the selection tool (++1++) |
 | ++p++ | A new point where you aim (through grass and flowers); its panel opens, with the list of declared types first |
+| ++shift+m++ | Add your selection to the selected area as another box (an asset's [parts](../server/assets.md#assets-in-parts)) |
 | ++delete++ | Delete the selected area or point (press it twice) |
+| ++shift+delete++ | Remove the selected box from its area of several (press it twice): the others stay |
 | ++k++ | [Check the layout](#the-layout-check): every point and area of the world against the declared types |
 | ++esc++ | Cancel a drag, drop the new point, deselect |
 
@@ -49,8 +51,14 @@ To make an area, select its box with the [selection tool](selection.md) (++1++, 
 A selected area box shows the gizmo: the **knobs** on its faces resize it, the **arrows** move it. Areas are blocks:
 their boxes always move and resize by whole blocks, whatever the [snapping](editor.md#gizmos-and-snapping) (the panel
 says so). They change the area only: what is in the world stays where it is (the [asset tool](library.md#the-asset-tool) moves a
-build with its content). An area made of several boxes (a claim that grew) edits the box you clicked, the others stay.
-The change is saved on release.
+build with its content). An area made of several boxes (a claim that grew, an asset in parts) edits the box you
+clicked, the others stay. The change is saved on release.
+
+++shift+m++ adds your selection to the selected area as another box, ++shift+delete++ removes the selected box (press
+it twice; the area keeps the others). That is how an asset gets its [parts](../server/assets.md#assets-in-parts): the
+boxes of an asset made of several (a building and its porch, the ground they stood on left out), which are all its
+pastes write, sync and delete. An asset's boxes are edited here once it has two; its name, tags and note stay the
+[asset tool](library.md#the-asset-tool)'s.
 
 The panel edits the rest:
 
@@ -67,8 +75,8 @@ The panel edits the rest:
 Locked areas show a key and who holds them under their name, in the world and with this tool: green when the lock is
 yours, red when it is someone else's. Renaming your locked area keeps it locked.
 
-Deleting an area deletes its name and settings, never blocks. Asset areas show but belong to the asset tool: select one
-and the HUD says so.
+Deleting an area deletes its name and settings, never blocks. Asset areas show but belong to the asset tool (select
+one and the HUD says so), their parts aside.
 
 ### Points
 

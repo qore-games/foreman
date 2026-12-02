@@ -376,6 +376,7 @@ class Bridge(private val plugin: Foreman) : Listener {
                         if (a.tags.isNotEmpty()) add("tags", JsonArray().apply { a.tags.forEach { add(it) } })
                         a.lock?.let { add("locked_by", it.json()) }
                         add("data", a.data)
+                        a.anchor?.let { v -> add("anchor", JsonArray().apply { add(v.x()); add(v.y()); add(v.z()) }) }
                         add("boxes", JsonArray().apply {
                             a.boxes.forEach { b -> add(JsonArray().apply { listOf(b.min.x(), b.min.y(), b.min.z(), b.max.x(), b.max.y(), b.max.z()).forEach { add(it) } }) }
                         })

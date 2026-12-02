@@ -62,12 +62,14 @@ object AssetTools {
             ForemanTool.LIST_ASSETS,
             "Lists the asset library: schematics (houses, stalls, trees, rocks, ruins…), WorldEdit's schematics (fawe/…) " +
                 "and areas tagged `asset` in the loaded worlds (area:<world>/<area>, with their furniture and display " +
-                "entities): name, category, size [x, y, z], main blocks, tags, description. Run index_assets after adding schematics.",
+                "entities): name, category, size [x, y, z], main blocks, tags, description. An asset area of several boxes " +
+                "says how many parts: only what is inside them is the asset (counted, previewed, pasted); an anchored one, " +
+                "its anchor (the block pastes put at their position). Run index_assets after adding schematics.",
             schema {
                 string("filter", "Only names, tags, blocks or descriptions containing this text", required = false)
                 enum("category", listOf("tree", "plant", "rock", "ruin", "structure"), "Only this category", required = false)
                 enum("format", listOf("text", "json"), "text (default), or json for programs: an array of {id, source: area|file, " +
-                    "world?, size?, tags, description, category?, blocks, furniture?, displays?}", required = false)
+                    "world?, size?, parts?, origin? (the block pastes put at their position, from the min corner), anchor? (world), tags, description, category?, blocks, furniture?, displays?}", required = false)
             },
         ) { args -> listAssets(plugin, args) },
 
@@ -85,8 +87,8 @@ object AssetTools {
 
         Tool(
             ForemanTool.PREVIEW_ASSET,
-            "Renders an asset alone, textured: a schematic, or an asset area (its blocks, nothing around them, with its " +
-                "furniture and display entities). One image from four sides (front-left, front-right, back, above; its " +
+            "Renders an asset alone, textured: a schematic, or an asset area (the blocks of its parts, nothing around " +
+                "them, with its furniture and display entities). One image from four sides (front-left, front-right, back, above; its " +
                 "north is the front), or with `views` that many square images around it, the first from the front-left " +
                 "(views 1: a thumbnail). Look before pasting or scattering it.",
             schema {
@@ -124,8 +126,11 @@ object AssetTools {
         Tool(
             ForemanTool.PASTE_ASSET,
             "Pastes an asset of the library, a schematic or an asset area (its blocks with their block data, furniture, " +
-                "entities (displays, markers, item frames, armor stands…), and the points and areas inside it, into any loaded world). `position` is where the " +
-                "bottom-center of the asset goes (put y on the ground surface + 1 for a build standing on it); `mirror` " +
+                "entities (displays, markers, item frames, armor stands…), and the points and areas inside it, into any loaded world). " +
+                "An asset area of several boxes (its parts: a building and its porch, the ground they stood on left out) " +
+                "pastes only inside them: the ground around and between them stays as it is. `position` is where the " +
+                "bottom-center of the asset goes (put y on the ground surface + 1 for a build standing on it), or its " +
+                "anchor when its area has one (list_assets says it); `mirror` " +
                 "flips it east-west first, so with `rotate` it takes any of 8 orientations. Records an instance " +
                 "(list_instances); the instances lying in an asset area become copies nested in it (`<id>/<theirs>`), which " +
                 "follow their own asset (sync_asset). One undo step. Returns the box it occupies: then run foundation / " +
@@ -133,11 +138,11 @@ object AssetTools {
                 "a player's): a detached copy, with no asset to follow.",
             schema {
                 string("name", "Asset name or area id from list_assets, or clipboard")
-                vec("position", "Bottom-center target [x, y, z]")
+                vec("position", "Where its bottom center (or its anchor) goes [x, y, z]")
                 int("rotate", "Clockwise degrees seen from above: 0, 90, 180, 270 (default 0)", required = false)
                 bool("mirror", "Mirror it east-west (x negated about its bottom center) before the turn: stairs, doors and rails flip as WorldEdit flips them, displays keep their model unmirrored (default false)", required = false)
-                bool("ignore_air", "Keep existing blocks where the asset has air (default true)", required = false)
-                string("claim", "Claim the pasted box under this name; fails if it overlaps another claim", required = false)
+                bool("ignore_air", "Keep existing blocks where the asset has air (default true). false writes its air too, inside its parts only, and its syncs do the same", required = false)
+                string("claim", "Claim the pasted box (each of its parts) under this name; fails if it overlaps another claim", required = false)
                 bool("allow_overlap", "Allow pasting into other claims (default false)", required = false)
                 enum("format", listOf("text", "json"), "text (default), or json: the instance (as list_instances gives it) with blocks, displays, furniture, block_data counts and the nested copies' ids (children)", required = false)
                 resultOptions()
@@ -262,7 +267,8 @@ object AssetTools {
                 (if (a.tags.isNotEmpty()) " [${a.tags.joinToString(", ")}]" else "") +
                 (if (a.description.isNotEmpty()) " — ${a.description}" else "")
         } + areas.map { a ->
-            a.id + (a.category?.let { " ($it)" } ?: "") + " ${a.size[0]}x${a.size[1]}x${a.size[2]}" +
+            a.id + (a.category?.let { " ($it)" } ?: "") + " ${a.size[0]}x${a.size[1]}x${a.size[2]}" + (if (a.parts > 1) " in ${a.parts} parts" else "") +
+                (a.area.anchor?.let { " anchored at ${Box.fmt(it)} (${Box.fmt(a.origin)} from its min corner)" } ?: "") +
                 (if (a.blocks.isNotEmpty()) " {${a.blocks.take(4).joinToString(", ")}}" else "") +
                 (if (a.tags.isNotEmpty()) " [${a.tags.joinToString(", ")}]" else "") +
                 listOfNotNull(a.furniture.takeIf { it > 0 }?.let { "$it furniture" }, a.displays.takeIf { it > 0 }?.let { "$it displays" }).let { if (it.isEmpty()) "" else " " + it.joinToString(", ") } +
@@ -291,6 +297,9 @@ object AssetTools {
         addProperty("source", "area")
         addProperty("world", a.area.world)
         add("size", JsonArray().apply { a.size.forEach { add(it) } })
+        addProperty("parts", a.parts)
+        add("origin", JsonArray().apply { add(a.origin.x()); add(a.origin.y()); add(a.origin.z()) })
+        a.area.anchor?.let { v -> add("anchor", JsonArray().apply { add(v.x()); add(v.y()); add(v.z()) }) }
         add("tags", JsonArray().apply { a.tags.forEach { add(it) } })
         addProperty("description", a.area.note)
         a.category?.let { addProperty("category", it) }
@@ -319,7 +328,8 @@ object AssetTools {
             val area = AreaAssets.get(plugin.worlds, name)
             val scene = AreaAssets.scene(area)
             val b = area.bounds
-            Shot(scene.stage, scene.lo, scene.hi, "${AreaAssets.id(area)}: ${b.sizeX}x${b.sizeY}x${b.sizeZ}, ${scene.blocks} blocks, ${scene.models} display models" +
+            Shot(scene.stage, scene.lo, scene.hi, "${AreaAssets.id(area)}: ${b.sizeX}x${b.sizeY}x${b.sizeZ}" + (if (area.boxes.size > 1) " in ${area.boxes.size} parts" else "") +
+                ", ${scene.blocks} blocks, ${scene.models} display models" +
                 (if (area.note.isNotEmpty()) " — ${area.note}" else ""))
         } else {
             val asset = plugin.assets.get(name)
@@ -360,35 +370,38 @@ object AssetTools {
 
     private fun pasteArea(plugin: Foreman, args: Args): ToolResult {
         val area = AreaAssets.get(plugin.worlds, args.string("name"))
-        return pasteCopy(plugin, args, AreaAssets.id(area), area.name, area.bounds, { world, result -> AreaAssets.prepare(area, world, result) }) { AreaAssets.copy(area) }
+        return pasteCopy(plugin, args, AreaAssets.id(area), area.name, area.bounds, area.boxes, AreaAssets.origin(area), { world, result -> AreaAssets.prepare(area, world, result) }) { AreaAssets.copy(area) }
     }
 
     /** paste_asset of a clipboard ([Clipboards]): as it was copied, a detached copy of its own each time. */
     private fun pasteClipboard(plugin: Foreman, args: Args): ToolResult {
         val clip = Clipboards.get(args.string("name"))
-        return pasteCopy(plugin, args, Clipboards.ASSET, Clipboards.ASSET, clip.box, { world, result -> Chunks.loadEntities(world, listOf(result)) }) { clip.copy }
+        return pasteCopy(plugin, args, Clipboards.ASSET, Clipboards.ASSET, clip.box, listOf(clip.box), clip.copy.origin, { world, result -> Chunks.loadEntities(world, listOf(result)) }) { clip.copy }
     }
 
     /**
-     * Pastes what [read] reads ([box], named [id], its copies named after [name]) as the args say, [prepare] loading its
-     * chunks and those of where it goes off the main thread first.
+     * Pastes what [read] reads ([box] and its [parts], its [origin] going to the position, named [id], its copies named
+     * after [name]) as the args say, [prepare] loading its chunks and those of where it goes off the main thread first.
      */
     private fun pasteCopy(
-        plugin: Foreman, args: Args, id: String, name: String, box: Box, prepare: (org.bukkit.World, Box) -> Unit, read: () -> AreaAssets.Copy,
+        plugin: Foreman, args: Args, id: String, name: String, box: Box, parts: List<Box>, origin: BlockVector3,
+        prepare: (org.bukkit.World, Box) -> Unit, read: () -> AreaAssets.Copy,
     ): ToolResult {
         val world = plugin.world(args.string("world", null))
         val position = args.vec("position")
         val rotate = rotation(args)
         val mirror = args.bool("mirror", false)
-        val result = AreaAssets.footprint(box.requireVolume(plugin.limits.maxEditBlocks.toLong(), "paste_asset"), rotate, position, mirror)
+        val placement = Placement(origin, rotate, position, mirror)
+        val result = placement.box(box.requireVolume(plugin.limits.maxEditBlocks.toLong(), "paste_asset"))
+        val placed = parts.map(placement::box)
 
-        QualityTools.guard(plugin, world, result, args.string("claim", null), args.bool("allow_overlap", false))
+        placed.forEach { QualityTools.guard(plugin, world, it, args.string("claim", null), args.bool("allow_overlap", false)) }
         prepare(world, result)
         val label = "paste $id at ${Box.fmt(position)}" + (if (mirror) " mirrored" else "") + if (rotate != 0) " rotated $rotate°" else ""
         val copy = Sync.main { read() }
         val instance = plugin.worlds.instanceId(world.name, name)
         val (pasted, change) = Edits.scoped(world, label) { scope -> AreaAssets.paste(scope, copy, position, rotate, mirror, args.bool("ignore_air", true), instance) }
-        args.string("claim", null)?.let { plugin.worlds.reserve(it, world.name, result) }
+        args.string("claim", null)?.let { claim -> placed.forEach { plugin.worlds.reserve(claim, world.name, it) } }
         if (json(args)) return ToolResult.text(LibraryTools.json(pasted.instance).apply {
             addProperty("blocks", change.blocks)
             addProperty("displays", pasted.displays)
@@ -407,7 +420,9 @@ object AssetTools {
             pasted.children.size.takeIf { it > 0 }?.let { "$it nested copies (${pasted.children.joinToString(", ") { c -> "${c.id} of ${c.asset}" }})" },
         )
         return InspectTools.result(
-            plugin, world, "Pasted $id as instance ${pasted.instance.id}: it occupies ${result.describe()}, ${change.blocks} blocks" + copied.joinToString("") { ", $it" } + ".",
+            plugin, world, "Pasted $id as instance ${pasted.instance.id}: it occupies ${result.describe()}" +
+                (if (placed.size > 1) " in ${placed.size} parts (${placed.joinToString(", ") { it.describe() }}; nothing written between them)" else "") +
+                ", ${change.blocks} blocks" + copied.joinToString("") { ", $it" } + ".",
             result, args, id,
         )
     }
@@ -445,8 +460,8 @@ object AssetTools {
     /**
      * Pastes schematic [name] ([clipboard]) into the scope's world, its bottom centre at [position], mirrored when
      * [mirror] then turned [rotate]°, as instance [id]: the entities it adds are tagged with it, the blocks it writes
-     * recorded, its fingerprint taken. Recorded in the scope's change. Main thread, the chunks of where it goes loaded
-     * with their entities.
+     * recorded (its air too, unless [ignoreAir]), its fingerprint taken. Recorded in the scope's change. Main thread, the
+     * chunks of where it goes loaded with their entities.
      */
     fun pasteSchematic(
         plugin: Foreman, scope: EditScope, name: String, clipboard: com.sk89q.worldedit.extent.clipboard.Clipboard,
@@ -474,7 +489,8 @@ object AssetTools {
         }
         val recorded = Instance(
             id, world.name, name, null, null, position, rotate, result, emptyList(), emptyList(), added.associate { it.uniqueId to it.uniqueId },
-            System.currentTimeMillis(), Caller.current()?.name ?: Caller.CONSOLE.name, AreaAssets.written(clipboard, placement, result), mirror = mirror,
+            System.currentTimeMillis(), Caller.current()?.name ?: Caller.CONSOLE.name, AreaAssets.written(clipboard, placement, result, air = !ignoreAir),
+            mirror = mirror, air = !ignoreAir,
         )
         plugin.worlds.putInstance(recorded)
         scope.change.restores += Runnable { AreaAssets.forget(recorded) }

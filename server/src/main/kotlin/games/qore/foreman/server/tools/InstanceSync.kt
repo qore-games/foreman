@@ -16,15 +16,17 @@ import games.qore.foreman.server.world.Fingerprints
 import games.qore.foreman.server.world.Instance
 import games.qore.foreman.server.world.Instances
 import games.qore.foreman.server.world.Locks
+import games.qore.foreman.server.world.Placement
 import games.qore.foreman.server.world.Sync
 import org.bukkit.Bukkit
 
 /**
  * Syncing pasted copies with their asset (sync_instance, sync_asset). Which: not the detached ones, those changed since
  * their paste (unless forced), those nested in another copy synced with them (it makes them again), those lying in
- * their own asset's area, nested ones whose asset no longer fits their box, nor those in an area someone else locked. Each is then removed with the copies
- * nested in it, its detached ones kept as they are, and its asset pasted again in its place, under its id: its nested
- * copies made again from the asset's current inner instances. One undo step, whatever the worlds.
+ * their own asset's area, nested ones whose asset no longer fits their box or parts, nor those in an area someone else
+ * locked. Each is then removed with the copies nested in it, its detached ones kept as they are, and its asset pasted
+ * again in its place, under its id, inside its parts and writing air when its paste did: its nested copies made again
+ * from the asset's current inner instances. One undo step, whatever the worlds.
  */
 object InstanceSync {
     /** An asset's content, read once for every copy synced: an asset [area] or a [schematic]. */
@@ -34,7 +36,13 @@ object InstanceSync {
 
         /** The box a paste of it at [i]'s place takes. */
         fun footprint(i: Instance): Box =
-            if (area != null) AreaAssets.footprint(area.bounds, i.rotate, i.origin, i.mirror) else AssetTools.footprint(clipboard!!, i.rotate, i.origin, i.mirror)
+            if (area != null) AreaAssets.footprint(area, i.rotate, i.origin, i.mirror) else AssetTools.footprint(clipboard!!, i.rotate, i.origin, i.mirror)
+
+        /** The parts a paste of it at [i]'s place writes in. */
+        fun parts(i: Instance): List<Box> {
+            val area = area ?: return listOf(footprint(i))
+            return area.boxes.map(Placement(AreaAssets.origin(area), i.rotate, i.origin, i.mirror)::box)
+        }
 
         companion object {
             /** The asset [i] was pasted from. */
@@ -98,7 +106,7 @@ object InstanceSync {
                 continue
             }
             val area = source.area
-            if (area != null && i.world == area.world && area.bounds.containsBox(i.box)) {
+            if (area != null && i.world == area.world && (area.bounds.containsBox(i.box) || i.nestsIn(area.boxes))) {
                 skipped += Skip(i, "lies in its own asset's area")
                 continue
             }
@@ -107,6 +115,10 @@ object InstanceSync {
                 val box = source.footprint(i)
                 if (box != i.box) {
                     skipped += Skip(i, "its asset's box changed size (${size(i.box)} → ${size(box)}) and would spill out of its place in ${parent.id}: sync ${parent.asset} instead")
+                    continue
+                }
+                if (!source.parts(i).all { it.within(i.parts) }) {
+                    skipped += Skip(i, "its asset's parts changed and would spill out of its own in ${parent.id}: sync ${parent.asset} instead")
                     continue
                 }
             }
@@ -169,13 +181,16 @@ object InstanceSync {
         return Result(synced, blocks, Edits.join(changes, label))
     }
 
-    /** Removes [i] (its detached nested copies aside) and pastes its asset again in its place. Main thread. */
+    /**
+     * Removes [i] (its detached nested copies aside) and pastes its asset again in its place, as it was pasted: writing
+     * the asset's air when its paste did ([Instance.air]). Main thread.
+     */
     private fun one(plugin: Foreman, scope: EditScope, source: Source, i: Instance): Synced {
         val keep = Instances.detachedIn(i)
         Instances.delete(scope, i, keep)
         scope.flush()
         val copy = source.copy
-        if (copy != null) return AreaAssets.paste(scope, copy, i.origin, i.rotate, i.mirror, true, i.id, keep).let { Synced(it.instance, it.children) }
-        return Synced(AssetTools.pasteSchematic(plugin, scope, source.schematic!!.name, source.clipboard!!, i.origin, i.rotate, i.mirror, true, i.id), emptyList())
+        if (copy != null) return AreaAssets.paste(scope, copy, i.origin, i.rotate, i.mirror, !i.air, i.id, keep).let { Synced(it.instance, it.children) }
+        return Synced(AssetTools.pasteSchematic(plugin, scope, source.schematic!!.name, source.clipboard!!, i.origin, i.rotate, i.mirror, !i.air, i.id), emptyList())
     }
 }

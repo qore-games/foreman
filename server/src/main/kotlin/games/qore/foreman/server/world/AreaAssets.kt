@@ -5,6 +5,7 @@ import com.sk89q.worldedit.bukkit.BukkitAdapter
 import com.sk89q.worldedit.extent.clipboard.BlockArrayClipboard
 import com.sk89q.worldedit.extent.clipboard.Clipboard
 import com.sk89q.worldedit.function.mask.Mask
+import com.sk89q.worldedit.function.mask.MaskIntersection
 import com.sk89q.worldedit.function.mask.MaskUnion
 import com.sk89q.worldedit.function.mask.Masks
 import com.sk89q.worldedit.function.mask.RegionMask
@@ -37,7 +38,10 @@ import java.util.UUID
  * Assets made from areas tagged [TAG]: a builder makes something in a world, draws an area around it and tags it; it is
  * then listed, previewed and pasted like a schematic of the library, with its display entities (item, block, text) and
  * furniture. Its id is `area:<world>/<area>`, its description the area's note, its tags the area's others. An asset is
- * the bounds of its area's boxes.
+ * the union of its area's boxes, its parts: inside them everything is the asset's, air included; outside them, in their
+ * bounds, nothing is (the ground it was built on, between a building's parts). Its size and its pastes' box are the
+ * bounds; its origin, the block a paste puts at its position, is its area's anchor, else the bottom centre of the
+ * bounds ([origin]): changing its boxes anchors it there first ([keepOrigin]), so copies and new pastes stay put.
  */
 object AreaAssets {
     const val TAG = "asset"
@@ -67,22 +71,25 @@ object AreaAssets {
 
     fun world(area: Area): World = Bukkit.getWorld(area.world) ?: throw ToolError("World ${area.world} is not loaded")
 
+    /** Whether [e] is in one of [parts] ([Library.inside]: where it stands or where it shows). */
+    fun inside(e: Entity, parts: List<Box>) = parts.any { Library.inside(e, it) }
+
     /**
-     * The display entities [Library.inside] [box] (where they stand or where they show), persistent ones only (plugins
-     * spawn their runtime parts again). Main thread.
+     * The display entities [Library.inside] [box] (where they stand or where they show), in one of its [parts],
+     * persistent ones only (plugins spawn their runtime parts again). Main thread.
      */
-    fun displays(world: World, box: Box): List<Display> =
-        world.getNearbyEntities(Library.search(box)) { it is Display && it.isPersistent && !it.isInsideVehicle && Library.inside(it, box) }
+    fun displays(world: World, box: Box, parts: List<Box> = listOf(box)): List<Display> =
+        world.getNearbyEntities(Library.search(box)) { it is Display && it.isPersistent && !it.isInsideVehicle && inside(it, parts) }
             .map { it as Display }
 
     /**
-     * The entities a copy of [box] takes: those a move of it carries ([Library.entities]: displays, markers where plugins
-     * keep data in the world, item frames, paintings, armor stands, mobs…; riders go with what they ride), persistent
-     * ones only (plugins spawn their runtime parts again), mobs that despawn aside (they aren't part of a build). Main
-     * thread.
+     * The entities a copy of [box] (its [parts]) takes: those a move of it carries ([Library.entities]: displays, markers
+     * where plugins keep data in the world, item frames, paintings, armor stands, mobs…; riders go with what they ride),
+     * persistent ones only (plugins spawn their runtime parts again), mobs that despawn aside (they aren't part of a
+     * build). Main thread.
      */
-    fun copied(world: World, box: Box): List<Entity> =
-        Library.entities(world, box).filter { it.isPersistent && !(it is LivingEntity && it.removeWhenFarAway) }
+    fun copied(world: World, box: Box, parts: List<Box> = listOf(box)): List<Entity> =
+        Library.entities(world, box).filter { it.isPersistent && !(it is LivingEntity && it.removeWhenFarAway) && inside(it, parts) }
 
     /** The furniture whose root display is one of [displays] (its root may stand outside the box its model shows in). */
     private fun furniture(world: World, box: Box, displays: List<Entity>): List<Furniture.Placed> {
@@ -93,10 +100,14 @@ object AreaAssets {
 
     // ---- Listing ------------------------------------------------------------------------------------------------------
 
-    /** What list_assets tells of an asset area: its size, main blocks and category, its furniture and other displays. */
+    /** What list_assets tells of an asset area: its size (its bounds), main blocks and category, its furniture and other displays (in its parts). */
     class Info(val area: Area, val size: List<Int>, val blocks: List<String>, val category: String?, val furniture: Int, val displays: Int) {
         val id get() = id(area)
         val tags get() = area.tags - TAG
+        val parts get() = area.boxes.size
+
+        /** Its origin from the min corner of its bounds: the block a paste puts at its position. */
+        val origin: BlockVector3 get() = origin(area).subtract(area.bounds.min)
     }
 
     private val infos = HashMap<String, Pair<Long, Info>>()
@@ -115,7 +126,7 @@ object AreaAssets {
                 list.map { a ->
                     val box = a.bounds
                     val snapshots = if (box.volume <= MAX_COUNTED) Snapshots(world, box.min.x(), box.min.z(), box.max.x(), box.max.z()).load() else null
-                    val displays = displays(world, box)
+                    val displays = displays(world, box, a.boxes)
                     val furniture = furniture(world, box, displays)
                     val roots = furniture.mapNotNull { it.entity }.toSet()
                     Triple(a, snapshots, furniture.size to displays.count { it.uniqueId !in roots })
@@ -125,6 +136,7 @@ object AreaAssets {
                 val box = a.bounds
                 val materials = HashMap<Material, Int>()
                 if (snapshots != null) for (x in box.min.x()..box.max.x()) for (y in box.min.y()..box.max.y()) for (z in box.min.z()..box.max.z()) {
+                    if (!a.boxes.has(x, y, z)) continue
                     val m = snapshots.type(x, y, z)
                     if (!m.isAir && m !in INVISIBLE) materials.merge(m, 1, Int::plus)
                 }
@@ -144,20 +156,21 @@ object AreaAssets {
     class Scene(val stage: Camera.Stage, val lo: Vector3d, val hi: Vector3d, val blocks: Int, val models: Int)
 
     /**
-     * [area] alone, its blocks from y 0 up (everything around it air, so neighbours don't hide it) with its displays and
-     * furniture, on a grid floor. Off the main thread.
+     * [area] alone, the blocks of its parts from y 0 up (everything around them air, so neighbours don't hide it) with its
+     * displays and furniture, on a grid floor. Off the main thread.
      */
     fun scene(area: Area): Scene {
         val world = world(area)
         val box = area.bounds
+        val parts = area.boxes
         if (box.volume > 400_000) throw ToolError("${id(area)} is too big to preview (${box.volume} blocks)")
         Chunks.loadEntities(world, listOf(box))
         val (snapshots, entries) = Sync.main {
-            Snapshots(world, box.min.x(), box.min.z(), box.max.x(), box.max.z()).load() to displays(world, box).mapNotNull(Displays::entry)
+            Snapshots(world, box.min.x(), box.min.z(), box.max.x(), box.max.z()).load() to displays(world, box, parts).mapNotNull(Displays::entry)
         }
         val cells = HashMap<Triple<Int, Int, Int>, BlockData>()
         for (x in box.min.x()..box.max.x()) for (y in box.min.y()..box.max.y()) for (z in box.min.z()..box.max.z()) {
-            if (!snapshots.type(x, y, z).isAir) cells[Triple(x - box.min.x(), y - box.min.y(), z - box.min.z())] = snapshots.data(x, y, z)
+            if (parts.has(x, y, z) && !snapshots.type(x, y, z).isAir) cells[Triple(x - box.min.x(), y - box.min.y(), z - box.min.z())] = snapshots.data(x, y, z)
         }
         val shift = Matrix4d().translation(-box.min.x().toDouble(), -box.min.y().toDouble(), -box.min.z().toDouble())
         val models = Displays.bake(entries).map { it.baked.transformed(shift) }
@@ -173,8 +186,25 @@ object AreaAssets {
     /** Bottom centre of [box]: what pastes put at their position, and turn around. */
     fun origin(box: Box): BlockVector3 = BlockVector3.at(Math.floorDiv(box.min.x() + box.max.x(), 2), box.min.y(), Math.floorDiv(box.min.z() + box.max.z(), 2))
 
+    /** [area]'s origin: the block a paste of it puts at its position, its anchor, else the bottom centre of its bounds. */
+    fun origin(area: Area): BlockVector3 = area.anchor ?: origin(area.bounds)
+
     /** The box [box] occupies pasted with its bottom centre at [position], mirrored when [mirror], turned [rotate]° clockwise seen from above. */
     fun footprint(box: Box, rotate: Int, position: BlockVector3, mirror: Boolean = false): Box = Placement(origin(box), rotate, position, mirror).box(box)
+
+    /** The box asset [area] occupies pasted with its [origin] at [position], as [footprint] places it. */
+    fun footprint(area: Area, rotate: Int, position: BlockVector3, mirror: Boolean = false): Box = Placement(origin(area), rotate, position, mirror).box(area.bounds)
+
+    /**
+     * [new] in place of asset area [old] whose boxes it changes: when neither has an anchor, anchored at the bottom centre
+     * of [old]'s bounds, so its pastes keep landing where they did (copies synced, new pastes). Not when [new]'s bounds
+     * leave [old]'s altogether (an area given another build's box).
+     */
+    fun keepOrigin(old: Area?, new: Area): Area {
+        if (old == null || TAG !in old.tags || old.anchor != null || new.anchor != null || old.boxes == new.boxes) return new
+        if (old.bounds.intersect(new.bounds) == null) return new
+        return new.copy(anchor = origin(old.bounds))
+    }
 
     /**
      * What a paste copied: entities besides furniture ([displays], markers, frames…), furniture adopted by its provider,
@@ -195,17 +225,20 @@ object AreaAssets {
     }
 
     /**
-     * An asset area read for [paste]: its blocks around its bottom centre, its display entities, its furniture, the block
-     * data of its blocks ([ChunkBlockData]), the points and other areas inside it, and the [instances] lying in it
-     * (detached ones aside: they are plain content now), those of them changed since their paste in [edited]. [loose]: a
-     * box copied to a clipboard ([Clipboards]) rather than an asset area, whose pastes are detached copies of
-     * [Clipboards.ASSET], with no source to follow.
+     * An asset area read for [paste]: its blocks around its bottom centre (those of its bounds: a paste masks them to its
+     * [parts]), and what lies in its parts: its display entities, its furniture, the block data of its blocks
+     * ([ChunkBlockData]), the points and other areas, and the [instances] whose blocks are in them ([Instance.nestsIn];
+     * detached ones aside: they are plain content now), those of them changed since their paste in [edited]. [loose]: a box copied to a clipboard ([Clipboards])
+     * rather than an asset area, whose pastes are detached copies of [Clipboards.ASSET], with no source to follow.
      */
     class Copy(
         val area: Area, val origin: BlockVector3, val clipboard: Clipboard, val entities: List<CopiedEntity>, val furniture: List<Furniture.Placed>,
         val blockData: List<ChunkBlockData.Entry>, val points: List<Point>, val areas: List<Area>, val instances: List<Instance>, val edited: Set<String>,
         val loose: Boolean = false,
-    )
+    ) {
+        /** The boxes it is made of, in its world: its area's. */
+        val parts: List<Box> get() = area.boxes
+    }
 
     /** An entity of an asset (a display, a marker): which it is, where, everything else about it, and the instance it was pasted by ([tag]). */
     class CopiedEntity(val id: UUID, val location: Location, val snapshot: EntitySnapshot, val tag: String?)
@@ -217,8 +250,9 @@ object AreaAssets {
     fun copy(area: Area, loose: Boolean = false): Copy {
         val source = world(area)
         val box = area.bounds
+        val parts = area.boxes
         Chunks.keepLoaded(source, box.grow(Library.REACH, Library.REACH, Library.REACH))
-        val displays = copied(source, box)
+        val displays = copied(source, box, parts)
         val furniture = furniture(source, box, displays)
         val entities = displays.mapNotNull { e ->
             e.createSnapshot()?.let { CopiedEntity(e.uniqueId, e.location, it, e.persistentDataContainer.get(INSTANCE_KEY, PersistentDataType.STRING)) }
@@ -226,16 +260,16 @@ object AreaAssets {
         val clipboard = WorldEdit.getInstance().newEditSessionBuilder().world(BukkitAdapter.adapt(source)).build().use { session ->
             val region = CuboidRegion(session.world, box.min, box.max)
             BlockArrayClipboard(region).also {
-                it.origin = origin(box)
+                it.origin = origin(area)
                 Operations.complete(ForwardExtentCopy(session, region, it, region.minimumPoint).apply { isCopyingEntities = false })
             }
         }
         val worlds = Foreman.instance.worlds
-        val inner = worlds.instances(area.world).filter { !it.detached && box.containsBox(it.box) }
+        val inner = worlds.instances(area.world).filter { !it.detached && it.nestsIn(parts) }
         return Copy(
-            area, origin(box), clipboard, entities, furniture, ChunkBlockData.read(source, box),
-            worlds.points(area.world).filter { it.inside(box) },
-            worlds.areas(area.world).filter { it.name != area.name && box.containsBox(it.bounds) },
+            area, origin(area), clipboard, entities, furniture, ChunkBlockData.read(source, box).filter { parts.has(it.x, it.y, it.z) },
+            worlds.points(area.world).filter { p -> parts.any { p.inside(it) } },
+            worlds.areas(area.world).filter { a -> a.name != area.name && a.boxes.all { it.within(parts) } },
             inner, inner.filter { Fingerprints.state(source, it) == Fingerprints.State.EDITED }.map { it.id }.toSet(), loose,
         )
     }
@@ -273,15 +307,17 @@ object AreaAssets {
      * yaw and facing placed so (a display's transformation and block mirrored too: [Placement.mirror]), tagged with the
      * instance (or the nested copy they belong to). Copies of furniture are taken in by the furniture provider, or placed again
      * through it when it doesn't. Then its points and areas, named after the instance [id], the [Instance] itself and the
-     * copies nested in it ([Nesting]), with their fingerprints. Nothing is written in the boxes of [keep] (detached copies
-     * a sync leaves as they are), nor nested copies made there. Everything is recorded in the scope's change. Main thread.
+     * copies nested in it ([Nesting]), with their fingerprints. Only its [parts][Copy.parts] are written: with
+     * [ignoreAir] false their air too (recorded as written, [Instance.air]), what lies between them never. Nothing is
+     * written in the parts of [keep] (detached copies a sync leaves as they are), nor nested copies made there.
+     * Everything is recorded in the scope's change. Main thread.
      */
     fun paste(scope: EditScope, copy: Copy, position: BlockVector3, rotate: Int, mirror: Boolean, ignoreAir: Boolean, id: String, keep: List<Instance> = emptyList()): Pasted {
         val world = scope.world
         val placement = Placement(copy.origin, rotate, position, mirror)
         val result = placement.box(copy.area.bounds)
         val nesting = Nesting(id, copy.instances)
-        val kept = keep.map { it.box }
+        val kept = keep.flatMap { it.parts }
         fun isKept(x: Int, y: Int, z: Int) = kept.any { it.contains(x, y, z) }
         fun isKept(p: BlockVector3) = isKept(p.x(), p.y(), p.z())
         fun keptId(i: String) = keep.any { i == it.id || i.startsWith("${it.id}/") }
@@ -291,7 +327,7 @@ object AreaAssets {
         val holder = ClipboardHolder(copy.clipboard)
         holder.transform = placement.transform
         val paste = holder.createPaste(scope.session).to(position).ignoreAirBlocks(ignoreAir).copyEntities(false).copyBiomes(false)
-        if (kept.isNotEmpty()) paste.maskSource(outside(kept.map(placement.inverse()::box)))
+        val mask = mask(copy.parts, kept.map(placement.inverse()::box))?.also { paste.maskSource(it) }
         Operations.complete(paste.build())
         // The blocks (furniture cells included) are in the world before the entities that claim them.
         scope.flush()
@@ -327,7 +363,7 @@ object AreaAssets {
         }
         // A clipboard's source world may have unloaded since: the event says only its coordinates matter then.
         val source = Bukkit.getWorld(copy.area.world) ?: world
-        Bukkit.getPluginManager().callEvent(placement.event(RegionCopyEvent.Kind.PASTE, source, copy.area.bounds, world, pasted, clipboard = copy.loose))
+        Bukkit.getPluginManager().callEvent(placement.event(RegionCopyEvent.Kind.PASTE, source, copy.area.bounds, world, pasted, clipboard = copy.loose, parts = copy.parts))
 
         val adopted = Furniture.inBox(world, result).filter { it.handle != null }.associateBy { it.entity }
         var taken = 0
@@ -351,33 +387,45 @@ object AreaAssets {
                 again.entity?.let { e -> world.getEntity(e)?.let { tag(it, f.entity?.let(tags::get) ?: id) }; f.entity?.let { pasted[it] = e } }
             } else lost++
         }
-        val written = written(copy.clipboard, placement, result, kept)
-        val records = record(scope, copy, placement, nesting, keep, result, pasted, tags, written)
+        val written = written(copy.clipboard, placement, result, copy.parts, kept, air = !ignoreAir)
+        val records = record(scope, copy, placement, nesting, keep, result, pasted, tags, written, !ignoreAir)
         val edited = copy.edited.mapNotNull { e -> copy.instances.firstOrNull { it.id == e }?.let(nesting::childId) }.toSet()
         val fingerprinted = Fingerprints.taken(world, records, edited)
         Foreman.instance.worlds.putInstances(fingerprinted)
         return Pasted(displays, taken, replaced, lost, blockData, fingerprinted.first(), fingerprinted.drop(1))
     }
 
-    /** A mask of a clipboard's blocks outside [boxes] (in its coordinates). */
-    private fun outside(boxes: List<Box>): Mask {
-        val masks = boxes.map { RegionMask(CuboidRegion(it.min, it.max)) as Mask }
-        return Masks.negate(if (masks.size == 1) masks[0] else MaskUnion(masks))
+    /**
+     * What a paste takes of a clipboard (in its coordinates): the blocks inside [parts] when there are several, outside
+     * the [kept] boxes; null when it takes all of it.
+     */
+    fun mask(parts: List<Box>, kept: List<Box>): Mask? {
+        val masks = listOfNotNull(if (parts.size > 1) union(parts) else null, if (kept.isNotEmpty()) Masks.negate(union(kept)) else null)
+        return if (masks.size > 1) MaskIntersection(masks) else masks.firstOrNull()
     }
 
-    /** The blocks of [clipboard] that aren't air, where [placement] puts them in [box], [kept] boxes aside: what a paste of it writes. */
-    fun written(clipboard: Clipboard, placement: Placement, box: Box, kept: List<Box> = emptyList()): Written =
-        Written.of(box, clipboard.region.asSequence().filter { !clipboard.getBlock(it).blockType.material.isAir }.map(placement::block)
-            .filter { p -> kept.none { it.contains(p.x(), p.y(), p.z()) } })
+    private fun union(boxes: List<Box>): Mask {
+        val masks = boxes.map { RegionMask(CuboidRegion(it.min, it.max)) as Mask }
+        return if (masks.size == 1) masks[0] else MaskUnion(masks)
+    }
+
+    /**
+     * What a paste of [clipboard] writes, where [placement] puts it in [box]: its blocks inside [parts] (clipboard
+     * coordinates; null: all of it) that aren't air, or all of them when it writes [air], the [kept] boxes aside.
+     */
+    fun written(clipboard: Clipboard, placement: Placement, box: Box, parts: List<Box>? = null, kept: List<Box> = emptyList(), air: Boolean = false): Written =
+        Written.of(box, clipboard.region.asSequence()
+            .filter { p -> (parts == null || parts.has(p.x(), p.y(), p.z())) && (air || !clipboard.getBlock(p).blockType.material.isAir) }
+            .map(placement::block).filter { p -> kept.none { it.contains(p.x(), p.y(), p.z()) } })
 
     /**
      * The points and areas of [copy] made in the scope's world, then the instance [Nesting.id] and the copies nested in it
-     * (those of [keep] aside): each with the points, areas and entities it owns. All removed on undo. Returns the instance
-     * first, then its nested copies, not yet fingerprinted.
+     * (those of [keep] aside): each with the points, areas and entities it owns, its parts placed, whether its paste wrote
+     * [air]. All removed on undo. Returns the instance first, then its nested copies, not yet fingerprinted.
      */
     private fun record(
         scope: EditScope, copy: Copy, placement: Placement, nesting: Nesting, keep: List<Instance>, result: Box,
-        entities: Map<UUID, UUID>, tags: Map<UUID, String>, written: Written,
+        entities: Map<UUID, UUID>, tags: Map<UUID, String>, written: Written, air: Boolean,
     ): List<Instance> {
         val world = scope.world.name
         val worlds = Foreman.instance.worlds
@@ -391,7 +439,7 @@ object AreaAssets {
         val instance = Instance(
             id, world, if (copy.loose) Clipboards.ASSET else id(copy.area), copy.area.world.takeIf { !copy.loose }, copy.area.name.takeIf { !copy.loose },
             placement.position, placement.rotate, result, points.filter { it.first == id }.map { it.second }, areas.filter { it.first == id }.map { it.second.name },
-            owned(id), now, by, written, mirror = placement.mirror, detached = copy.loose,
+            owned(id), now, by, written, mirror = placement.mirror, detached = copy.loose, parts = copy.parts.map(placement::box), air = air,
         )
         val children = copy.instances.filter { !keptId(nesting.childId(it)) }.map { s ->
             val cid = nesting.childId(s)
@@ -403,7 +451,7 @@ object AreaAssets {
                 points.filter { it.first == cid }.map { it.second }, areas.filter { it.first == cid }.map { it.second.name },
                 owned(cid).mapKeys { (from, _) -> assetIds[from] ?: from }, now, by,
                 s.written?.let { w -> Written.of(box, w.blocks().map(placement::block).filter { written.has(it.x(), it.y(), it.z()) }) },
-                mirror = mirror,
+                mirror = mirror, parts = s.parts.map(placement::box), air = s.air && air,
             )
         }
         if (points.isNotEmpty()) worlds.addPoints(world, points.map { it.second })

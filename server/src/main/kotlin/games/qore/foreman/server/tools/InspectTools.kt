@@ -134,7 +134,9 @@ object InspectTools {
             "Names a place for later (yours and the players'): an area, a box (from + to) or a point (from only). Use it " +
                 "to remember what you built (\"town_hall\", \"east_gate\"). theme makes it a zone with its own building " +
                 "rules (on top of the world's profile). tags label it; the tag `asset` makes it an asset of the library " +
-                "(list_assets, paste_asset), its note the description. A tag that names a plugin's area type (`ns:name`, " +
+                "(list_assets, paste_asset), its note the description; `add` gives an area more boxes (an asset's parts: " +
+                "a building and its porch without the ground around them, pasted only inside them); changing an asset's boxes keeps " +
+                "where its pastes land (anchored at its old bottom center), `anchor` sets that block. A tag that names a plugin's area type (`ns:name`, " +
                 "layout_types) makes the area of that type: its `data` holds the type's fields (merged key by key, null " +
                 "removes one; replace_data replaces it), refused when it doesn't fit. delete=true removes the area. Areas " +
                 "are kept in the world.",
@@ -142,6 +144,8 @@ object InspectTools {
                 string("name", "Area name")
                 vec("from", "Point, or a corner of the box (not needed to only change the theme or tags)", required = false)
                 vec("to", "Opposite corner of the box", required = false)
+                bool("add", "Add the box to the area's boxes instead of replacing them (default false; a claim's always add)", required = false)
+                vec("anchor", "An asset area's anchor [x, y, z]: the block its pastes put at their position (moving it shifts what syncs put in existing copies)", required = false)
                 string("note", "What it is", required = false)
                 string("theme", "Zone rules: palette, era, what to build there (empty: an ordinary area again)", required = false)
                 strings("tags", "Its tags, replacing the ones it has (lowercase a-z, 0-9, _, -, or an area type ns:name; [] removes them)", required = false)
@@ -164,11 +168,12 @@ object InspectTools {
             if (data != null || types != layout.areaTypes(old?.kind, old?.tags.orEmpty())) layout.require("Area $name", types, data ?: old?.data ?: com.google.gson.JsonObject())
             if (args.has("from")) {
                 val from = args.vec("from")
-                plugin.worlds.mark(name, world, Box.of(from, args.vec("to", from)!!), args.string("note", "")!!)
+                plugin.worlds.mark(name, world, Box.of(from, args.vec("to", from)!!), args.string("note", "")!!, args.bool("add", false))
             }
             if (args.has("theme")) plugin.worlds.theme(name, world, args.string("theme"))
             if (tags != null) plugin.worlds.tag(name, world, tags)
             if (data != null) plugin.worlds.data(name, world, data)
+            if (args.has("anchor")) plugin.worlds.anchor(name, world, args.vec("anchor"))
             val area = plugin.worlds.area(name, world) ?: throw ToolError("No area $name: give from")
             ToolResult.text("Saved ${area.describe()}" + (if (area.theme.isNotEmpty()) "\nZone theme: ${area.theme}" else "") +
                 (tags?.let { layout.unknown(games.qore.foreman.server.api.LayoutType.Target.AREA, it) }?.let { "\n$it" } ?: ""))

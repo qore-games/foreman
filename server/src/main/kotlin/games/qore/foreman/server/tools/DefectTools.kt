@@ -398,13 +398,13 @@ object DefectTools {
 
     /**
      * Pasted trees missing blocks since their paste (air now where they put a block): cut by an edit or another paste.
-     * A gap between two logs is a cut trunk or branch.
+     * A gap between two logs is a cut trunk or branch. Pastes that wrote air aren't read: what they wrote holds it.
      */
     private fun missing(frame: Frame, pasted: Map<Long, List<Pasted>>): List<Finding> {
         val grid = frame.grid
         val out = ArrayList<Finding>()
         for (p in pasted.values.flatten().distinctBy { it.instance.id }) {
-            if (!p.tree) continue
+            if (!p.tree || p.instance.air) continue
             var gone = 0
             var gaps = 0
             var total = 0

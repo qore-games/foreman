@@ -54,7 +54,10 @@ object LibraryTools {
             "Makes an asset area of the library (an area tagged `asset`, area:<world>/<name>), or redefines one: its box, " +
                 "tags and note. `fit` shrinks the box to what it holds (blocks, entities, points) plus a block; `plot` keeps " +
                 "only the box's size and puts it on the next free plot of the world (a grid beside the other asset areas, " +
-                "8 blocks apart), to build a new asset in. Undo puts the area back.",
+                "8 blocks apart), to build a new asset in. An asset of several parts keeps them when given its bounds, else " +
+                "becomes this one box (set_mark `add` adds parts). A changed box keeps where pastes land: an asset without " +
+                "an anchor is anchored at its old bottom center first; `anchor` sets it (the block pastes put at their " +
+                "position; moving it shifts what syncs put in existing copies). Undo puts the area back.",
             schema {
                 string("name", "Area name, e.g. market_stall")
                 vec("from", "A corner")
@@ -63,7 +66,8 @@ object LibraryTools {
                 string("note", "What it is and how to use it (its description in list_assets)", required = false)
                 bool("fit", "Shrink the box to its content plus 1 block (default false)", required = false)
                 bool("plot", "Put a box of this size on the world's next free plot instead (default false)", required = false)
-                format("{id, box: [x1, y1, z1, x2, y2, z2]}")
+                vec("anchor", "Its anchor [x, y, z], in the world: the block pastes put at their position (default: the bottom center of its box, kept when the box changes)", required = false)
+                format("{id, box: [x1, y1, z1, x2, y2, z2], anchor?: [x, y, z]}")
                 string("world", "World name", required = false)
             },
             modifies = true,
@@ -71,12 +75,13 @@ object LibraryTools {
 
         Tool(
             ForemanTool.FIT_ASSET,
-            "Shrinks an asset area's box to what it holds (blocks, entities, points) plus a margin, within its box. The " +
-                "content doesn't change. Undo puts the box back.",
+            "Shrinks an asset area's box to what it holds (blocks, entities, points) plus a margin, within its box; an " +
+                "asset of several parts has each part cut to what they hold together. The content doesn't change, nor where " +
+                "pastes land (it is anchored at its old bottom center when it has no anchor). Undo puts the box back.",
             schema {
                 string("name", "Asset area name or id (area:<world>/<area>)")
                 int("margin", "Blocks around the content (default 1)", required = false)
-                format("{id, box: [x1, y1, z1, x2, y2, z2]}")
+                format("{id, box: [x1, y1, z1, x2, y2, z2], anchor?: [x, y, z]}")
                 string("world", "World name", required = false)
             },
             modifies = true,
@@ -84,13 +89,14 @@ object LibraryTools {
 
         Tool(
             ForemanTool.RESIZE_ASSET,
-            "Sets an asset area's box. Only the area changes, not what is in the world (move_asset moves the content). " +
-                "Undo puts the box back.",
+            "Sets an asset area's box. Only the area changes, not what is in the world (move_asset moves the content), " +
+                "nor where pastes land (it is anchored at its old bottom center when it has no anchor). Refused for an asset " +
+                "of several parts: change them with set_mark (`add` adds one) or the region editor. Undo puts the box back.",
             schema {
                 string("name", "Asset area name or id (area:<world>/<area>)")
                 vec("from", "A corner")
                 vec("to", "The opposite corner")
-                format("{id, box: [x1, y1, z1, x2, y2, z2]}")
+                format("{id, box: [x1, y1, z1, x2, y2, z2], anchor?: [x, y, z]}")
                 string("world", "World name", required = false)
             },
             modifies = true,
@@ -101,7 +107,7 @@ object LibraryTools {
             "Moves an asset area and everything in it within its world: blocks with their block data, entities " +
                 "(teleported, keeping their UUIDs: furniture, displays, interactions, mobs…; players standing in it go " +
                 "along), the points, areas and " +
-                "instances inside it, then the area. `to` is the new min corner, or `by` an offset; `rotate` turns it " +
+                "instances inside it, then the area (its whole box, ground included, whatever its parts). `to` is the new min corner, or `by` an offset; `rotate` turns it " +
                 "about its bottom centre first. Refused when the destination overlaps another asset area or a claim. " +
                 "One undo step.",
             schema {
@@ -123,19 +129,19 @@ object LibraryTools {
                 "asset is used, nested copies included.",
             schema {
                 string("asset", "Only instances of this asset (its id or name, or part of it)", required = false)
-                format("an array of {id, world, dim, asset, source?: {world, area}, origin, rotate, mirror, detached, parent?, box, points: [{name, type, kind, position}], areas, created, by}, parents before their children")
+                format("an array of {id, world, dim, asset, source?: {world, area}, origin, rotate, mirror, detached, parent?, box, parts?: [[x1, y1, z1, x2, y2, z2]] (several only), air, points: [{name, type, kind, position}], written, areas, created, by}, parents before their children")
                 string("world", "Only this world (default: every loaded world)", required = false)
             },
         ) { args -> listInstances(plugin, args) },
 
         Tool(
             ForemanTool.INSTANCE_INFO,
-            "Everything recorded of one instance: its asset and source, origin, rotation, mirror, box, points, areas and " +
+            "Everything recorded of one instance: its asset and source, origin, rotation, mirror, box and parts, whether its paste wrote air, points, areas and " +
                 "entities (the asset's UUID → the pasted copy's), the copy it is nested in and those nested in it, and " +
                 "whether each was changed since its paste (what sync_instance and sync_asset skip without force).",
             schema {
                 string("id", "Instance id, e.g. market_stall-2 or a nested one, town_hall-1/market_stall-2")
-                format("{id, world, dim, asset, source?, origin, rotate, mirror, detached, parent?, children: [{id, asset, detached, edited}], edited: true|false|null (unknown), box, points, areas, entities: {source uuid: pasted uuid}, created, by}")
+                format("{id, world, dim, asset, source?, origin, rotate, mirror, detached, parent?, children: [{id, asset, detached, edited}], edited: true|false|null (unknown), box, parts?, air, points, written, areas, entities: {source uuid: pasted uuid}, created, by}")
                 string("world", "World name (default: the loaded world that has it)", required = false)
             },
         ) { args -> instanceInfo(plugin, args) },
@@ -182,7 +188,8 @@ object LibraryTools {
         Tool(
             ForemanTool.DELETE_INSTANCE,
             "Removes a pasted copy (an instance, list_instances) and only it, with the copies nested in it: the blocks " +
-                "their pastes wrote (to air; blocks they didn't write, like the ground it was pasted on, stay), the " +
+                "their pastes wrote (to air; blocks they didn't write, like the ground it was pasted on or what lies " +
+                "between its parts, stay), the " +
                 "entities tagged with them (furniture through the furniture plugin), their block data, the points and " +
                 "areas they brought, and their records. One undo step.",
             schema {
@@ -197,8 +204,9 @@ object LibraryTools {
             ForemanTool.ROTATE_INSTANCE,
             "Turns a pasted copy in place about the bottom centre of its box, with everything in the box (blocks and " +
                 "their block data, entities and furniture, points, areas, the copies nested in it), as move_asset does; " +
-                "the records follow (rotation, box, points, the blocks written, fingerprints). Refused when the turned box " +
-                "lands on another asset area or claim. One undo step.",
+                "a copy of several parts turns what is in its parts only (the ground between them stays, what they leave " +
+                "becomes air). The records follow (rotation, box, parts, points, the blocks written, fingerprints). Refused " +
+                "when the turned box lands on another asset area or claim. One undo step.",
             schema {
                 string("id", "Instance id")
                 int("rotate", "Clockwise degrees seen from above: 90, 180 or 270")
@@ -212,8 +220,9 @@ object LibraryTools {
             ForemanTool.SYNC_INSTANCE,
             "Replaces a pasted copy with its asset's current content, at the same place, rotation and mirror, under the " +
                 "same id: the copy and those nested in it removed (as delete_instance), its detached nested copies kept " +
-                "as they are, the asset pasted again, its nested copies made again from the asset's current inner " +
-                "instances. A nested copy is pasted again inside its own box only (refused when its asset changed size). " +
+                "as they are, the asset pasted again (inside its parts only, writing its air when the first paste did), its " +
+                "nested copies made again from the asset's current inner instances. A nested copy is pasted again inside " +
+                "its own box only (refused when its asset changed size or parts). " +
                 "Refused for a detached copy, and for one changed since its paste (or with nested copies changed) unless " +
                 "`force`. Fails when the asset, or the world it comes from, isn't available. One undo step.",
             schema {
@@ -330,8 +339,10 @@ object LibraryTools {
         if (json(args)) ToolResult.text(JsonObject().apply {
             addProperty("id", AreaAssets.id(area))
             add("box", box(area.bounds))
+            area.anchor?.let { v -> add("anchor", JsonArray().apply { add(v.x()); add(v.y()); add(v.z()) }) }
         }.toString())
-        else ToolResult.text("$text ${AreaAssets.id(area)}: ${area.bounds.describe()}" + area.tags.filter { it != AreaAssets.TAG }.joinToString("") { " #$it" })
+        else ToolResult.text("$text ${AreaAssets.id(area)}: ${area.bounds.describe()}" + (if (area.boxes.size > 1) " in ${area.boxes.size} parts" else "") +
+            (area.anchor?.let { " anchored at ${Box.fmt(it)}" } ?: "") + area.tags.filter { it != AreaAssets.TAG }.joinToString("") { " #$it" })
 
     private fun define(plugin: Foreman, args: Args): ToolResult {
         val world = plugin.world(args.string("world", null))
@@ -344,33 +355,42 @@ object LibraryTools {
         if (fit) box = fitted(plugin, world, box, 1)
         val tags = Area.tags(listOf(AreaAssets.TAG) + args.strings("tags"))
         val old = plugin.worlds.area(name, world.name)
-        val area = (old ?: Area(name, world.name, listOf(box))).copy(
-            boxes = listOf(box), tags = (old?.tags.orEmpty() + tags).distinct(), note = args.string("note", null) ?: old?.note ?: "",
+        // Its own bounds again (a client saving its tags or note): its parts stay.
+        val boxes = old?.boxes?.takeIf { old.bounds == box } ?: listOf(box)
+        val redefined = (old ?: Area(name, world.name, listOf(box))).copy(
+            boxes = boxes, tags = (old?.tags.orEmpty() + tags).distinct(), note = args.string("note", null) ?: old?.note ?: "",
         )
+        // On a plot it is another build: where the old one's pastes landed means nothing there.
+        val kept = if (args.bool("plot", false)) redefined.copy(anchor = null) else AreaAssets.keepOrigin(old, redefined)
+        val area = args.vec("anchor", null)?.let { kept.copy(anchor = it) } ?: kept
         save(plugin, "define asset $name", old, area)
         return reply(args, area, if (old == null) "Defined" else "Redefined")
     }
 
-    /** What [box] holds, [margin] blocks around it, within [box]. */
-    private fun fitted(plugin: Foreman, world: World, box: Box, margin: Int): Box {
+    /** What [box] holds (in its [parts]), [margin] blocks around it, within [box]. */
+    private fun fitted(plugin: Foreman, world: World, box: Box, margin: Int, parts: List<Box> = listOf(box)): Box {
         box.requireVolume(plugin.limits.maxEditBlocks.toLong(), "fit")
         Chunks.loadEntities(world, listOf(box.grow(Library.REACH, Library.REACH, Library.REACH)))
-        val content = Sync.main { Library.content(world, box) } ?: throw ToolError("Nothing in ${box.describe()} to fit to")
+        val content = Sync.main { parts.mapNotNull { Library.content(world, it) }.reduceOrNull(Box::union) } ?: throw ToolError("Nothing in ${box.describe()} to fit to")
         return content.grow(margin, margin, margin).intersect(box)!!
     }
 
     private fun fit(plugin: Foreman, args: Args): ToolResult {
         val area = asset(plugin, args.string("name"), args.string("world", null))
         val world = AreaAssets.world(area)
-        val box = fitted(plugin, world, area.bounds, args.int("margin", 1).coerceAtLeast(0))
-        val fitted = area.copy(boxes = listOf(box))
+        val box = fitted(plugin, world, area.bounds, args.int("margin", 1).coerceAtLeast(0), area.boxes)
+        val fitted = AreaAssets.keepOrigin(area, area.copy(boxes = area.boxes.mapNotNull { it.intersect(box) }))
         save(plugin, "fit asset ${area.name}", area, fitted)
         return reply(args, fitted, "Fitted")
     }
 
     private fun resize(plugin: Foreman, args: Args): ToolResult {
         val area = asset(plugin, args.string("name"), args.string("world", null))
-        val resized = area.copy(boxes = listOf(Box.of(args.vec("from"), args.vec("to"))))
+        if (area.boxes.size > 1) throw ToolError(
+            "${AreaAssets.id(area)} has ${area.boxes.size} parts (${area.boxes.joinToString(", ") { it.describe() }}): change them with set_mark " +
+                "(from/to replaces them with one box, `add` adds one) or in the region editor",
+        )
+        val resized = AreaAssets.keepOrigin(area, area.copy(boxes = listOf(Box.of(args.vec("from"), args.vec("to")))))
         save(plugin, "resize asset ${area.name}", area, resized)
         return reply(args, resized, "Resized")
     }
@@ -447,6 +467,8 @@ object LibraryTools {
         if (full || i.detached) addProperty("detached", i.detached)
         i.parent?.let { addProperty("parent", it) }
         add("box", box(i.box))
+        if (i.parts.size > 1) add("parts", JsonArray().apply { i.parts.forEach { add(box(it)) } })
+        if (full) addProperty("air", i.air)
         add("points", JsonArray().apply {
             i.points.forEach { p ->
                 add(JsonObject().apply {
@@ -529,6 +551,8 @@ object LibraryTools {
             i.describe() + " in ${i.world}, ${java.time.Instant.ofEpochMilli(i.created)}" +
                 (i.sourceWorld?.let { "\nSource: area ${i.sourceArea} in $it" } ?: "\nSource: schematic ${i.asset}") +
                 (i.parent?.let { "\nNested in $it" } ?: "") +
+                (if (i.parts.size > 1) "\nParts (only what is inside them is the copy's): " + i.parts.joinToString(", ") { it.describe() } else "") +
+                (if (i.air) "\nIts paste wrote the asset's air too (ignore_air false): syncs do the same" else "") +
                 "\nState: " + (if (i.detached) "detached (syncs leave it); " else "") + state(i.id) +
                 (if (children.isNotEmpty()) "\nNested copies:\n" + children.joinToString("\n") { c ->
                     "  " + "  ".repeat(c.id.count { it == '/' } - i.id.count { it == '/' } - 1) + "${c.id}: ${c.asset}" +
@@ -638,12 +662,13 @@ object LibraryTools {
         val around = i.box.grow(Library.REACH, Library.REACH, Library.REACH)
         Furniture.ensureLoaded(world, around)
         Chunks.loadEntities(world, listOf(around, to))
-        val (moved, change) = Edits.scoped(world, "turn instance ${i.id} $rotate°") { scope -> Library.move(scope, i.box, placement) }
+        val (moved, change) = Edits.scoped(world, "turn instance ${i.id} $rotate°") { scope -> Library.move(scope, i.box, placement, i.parts) }
         val now = moved.instances.firstOrNull { it.id == i.id } ?: throw ToolError("${i.id} was not moved")
         val nested = moved.instances.count { it.isUnder(i.id) }
         if (json(args)) return ToolResult.text(json(now).toString())
         return ToolResult.text(
-            "Turned ${i.id} $rotate° in place: it occupies ${now.box.describe()} (was ${i.box.describe()}), ${now.orientation.ifEmpty { "as" }} from its asset" +
+            "Turned ${i.id} $rotate° in place: it occupies ${now.box.describe()}" + (if (now.parts.size > 1) " in ${now.parts.size} parts" else "") +
+                " (was ${i.box.describe()}), ${now.orientation.ifEmpty { "as" }} from its asset" +
                 (if (nested > 0) ", with the $nested copies nested in it" else "") + "; " +
                 "${change.blocks} blocks, ${moved.entities} entities, ${moved.blockData} block data entries, ${moved.points} points. Undo turns it back.",
         )

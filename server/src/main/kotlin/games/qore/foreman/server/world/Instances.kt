@@ -14,7 +14,7 @@ import org.bukkit.persistence.PersistentDataType
 /**
  * Taking a pasted copy ([Instance]) out of its world again, and only it: what its paste wrote ([Instance.written]), the
  * entities tagged with it, its block data, points, areas and record, with the copies nested in it. Turning one is
- * [Library.move] of its box; syncing one is this, then a paste at the same place.
+ * [Library.move] of its parts; syncing one is this, then a paste at the same place.
  */
 object Instances {
     /** What [delete] removed; [blocks] null when the instances don't know the blocks they wrote (they stayed). */
@@ -51,7 +51,7 @@ object Instances {
      * Removes instance [i] and the copies nested in it from the scope's world: their entities (furniture through its
      * provider, first: its cells overwritten below would make the provider drop it out of undo's reach), the blocks they
      * wrote (to air), their block data, their points, areas and records. The copies of [keep] (detached ones a sync
-     * leaves) stay as they are, with everything in their boxes. Recorded in the scope's change. Main thread.
+     * leaves) stay as they are, with everything in their parts. Recorded in the scope's change. Main thread.
      */
     fun delete(scope: EditScope, i: Instance, keep: List<Instance> = emptyList()): Deleted {
         val world = scope.world
@@ -60,8 +60,8 @@ object Instances {
         val around = i.box.grow(Library.REACH, Library.REACH, Library.REACH)
         Chunks.keepLoaded(world, around)
         change.touch(i.box)
-        val kept = keep.map { it.box }
-        fun isKept(x: Int, y: Int, z: Int) = kept.any { it.contains(x, y, z) }
+        val kept = keep.flatMap { it.parts }
+        fun isKept(x: Int, y: Int, z: Int) = kept.has(x, y, z)
         fun keptName(name: String) = keep.any { name == it.id || name.startsWith("${it.id}/") }
         val tree = tree(i).filter { !keptName(it.id) }
 
