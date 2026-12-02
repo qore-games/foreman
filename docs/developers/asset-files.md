@@ -93,13 +93,15 @@ Lists that would be empty are absent.
 ### Entities
 
 The persistent entities that belong to the asset (where they stand or where they show is in a part; riders go with what
-they ride), mobs that despawn left out. By position (y, z, x), yaw, pitch, then NBT.
+they ride), mobs that despawn left out. By position (y, z, x), yaw, pitch, then NBT (its bytes, as written here, its
+own entities' UUIDs zeroed).
 
 | Key | Type | What |
 |---|---|---|
 | `Pos` | list of double (3) | From the bottom centre of the origin block |
 | `Rotation` | list of float (2) | Yaw (in [-180, 180)) and pitch |
-| `Snbt` | string | Its NBT as SNBT, with its `id`, without what says where and when it is: `UUID`, `Pos`, `Rotation`, a hanging entity's `block_pos` (`TileX`…), the server's bookkeeping (`Paper.Origin`, `Paper.OriginWorld`, `Paper.SpawnReason`, `Spigot.ticksLived`, `Bukkit.updateLevel`, `WorldUUIDMost`, `WorldUUIDLeast`), and the `foreman:instance` key of its persistent data (`BukkitValues`). Riders (`Passengers`) keep their rotation |
+| `Nbt` | compound | Its NBT, with its `id`, without what says where and when it is: `UUID`, `Pos`, `Rotation`, a hanging entity's `block_pos` (`TileX`…), the server's bookkeeping (`Paper.Origin`, `Paper.OriginWorld`, `Paper.SpawnReason`, `Spigot.ticksLived`, `Bukkit.updateLevel`, `WorldUUIDMost`, `WorldUUIDLeast`), and the `foreman:instance` key of its persistent data (`BukkitValues`). Riders (`Passengers`) keep their rotation |
+| `Snbt` | string | Instead of `Nbt`, for tools that write text: the same as SNBT (65535 bytes at most). Read, never written by Foreman |
 | `Copy` | string | The nested copy it belongs to (its id in the file), when it does |
 
 ### Furniture

@@ -57,10 +57,13 @@ class AssetFile(val asset: Content, val embedded: Map<String, Content>, val data
     class BlockDataEntry(val namespace: String, val pos: BlockVector3, val nbt: Map<String, Any>)
 
     /**
-     * An entity, [x], [y], [z] from the bottom centre of the origin block, as SNBT without its UUID, position, rotation
-     * and the server's bookkeeping; [copy]: the nested copy it belongs to (its local id), null for the asset's own.
+     * An entity, [x], [y], [z] from the bottom centre of the origin block: its [nbt] without its UUID, position, rotation
+     * and the server's bookkeeping (or, in a file another tool wrote, [snbt]: the same as SNBT); [copy]: the nested copy
+     * it belongs to (its local id), null for the asset's own.
      */
-    class Entity(val x: Double, val y: Double, val z: Double, val yaw: Float, val pitch: Float, val snbt: String, val copy: String?)
+    class Entity(
+        val x: Double, val y: Double, val z: Double, val yaw: Float, val pitch: Float, val nbt: Map<String, Any>?, val copy: String?, val snbt: String? = null,
+    )
 
     /** Furniture of the server's furniture plugin: its type, [root] block, yaw, state and its root display among the entities. */
     class Furniture(val type: String, val root: BlockVector3, val yaw: Float, val state: String, val entity: Int?)
@@ -175,7 +178,7 @@ class AssetFile(val asset: Content, val embedded: Map<String, Content>, val data
                 LinkedHashMap<String, Any>().apply {
                     put("Pos", listOf(e.x, e.y, e.z))
                     put("Rotation", listOf(e.yaw, e.pitch))
-                    put("Snbt", e.snbt)
+                    if (e.nbt != null) put("Nbt", e.nbt) else put("Snbt", e.snbt!!)
                     e.copy?.let { put("Copy", it) }
                 }
             })
@@ -248,7 +251,11 @@ class AssetFile(val asset: Content, val embedded: Map<String, Content>, val data
                     val o = e.map("Entities")
                     val pos = o.list("Pos").map { (it as Number).toDouble() }
                     val rotation = o.list("Rotation").map { (it as Number).toFloat() }
-                    Entity(pos[0], pos[1], pos[2], rotation.getOrElse(0) { 0f }, rotation.getOrElse(1) { 0f }, o.str("Snbt"), o["Copy"] as? String)
+                    val nbt = o["Nbt"]?.map("an entity's Nbt")
+                    Entity(
+                        pos[0], pos[1], pos[2], rotation.getOrElse(0) { 0f }, rotation.getOrElse(1) { 0f }, nbt, o["Copy"] as? String,
+                        if (nbt == null) o["Snbt"] as? String ?: throw ToolError("Asset file: an entity has neither Nbt nor Snbt") else null,
+                    )
                 },
                 m.list("Furniture").map { e ->
                     val o = e.map("Furniture")

@@ -78,7 +78,8 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
   `anchor` to set it on purpose; `list_assets` (`anchor`, `origin`) and `asset_content` (`origin`) show it, the mod's
   placement box and ghost stand on it and the asset tool marks it; asset files keep it as their `Origin`.
 - **Asset files.** `export_asset` writes an asset area with everything in it into one `.fasset` file of the library
-  (gzipped NBT): its blocks inside its parts (block entities included), plugins' block data, entities, furniture,
+  (gzipped NBT): its blocks inside its parts (block entities included), plugins' block data, entities (their data as
+  NBT compounds, whatever their size), furniture,
   points and areas, its note, tags and data, and its nested copies with the asset areas they copy embedded, so the file
   stands alone. The same asset always gives the same bytes (sorted, entities numbered instead of their UUIDs, no
   times), so files diff cleanly in git. `import_asset` builds one in any world as an asset area of its own: its copies

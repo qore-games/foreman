@@ -23,7 +23,7 @@ class AssetFileTest {
         id, id.substringAfterLast('/'), "a hut", listOf("small"), "build", "", JsonObject(),
         v(3, 2, 3), v(1, 0, 1), "w", v(100, 64, 100), listOf(Box(v(0, 0, 0), v(2, 1, 2))), listOf("minecraft:stone"), IntArray(18) { 1 },
         emptyList(), emptyList(),
-        listOf(AssetFile.Entity(0.0, 1.0, 0.0, 90f, 0f, "{id:\"minecraft:marker\"}", "lamp-1")),
+        listOf(AssetFile.Entity(0.0, 1.0, 0.0, 90f, 0f, mapOf("id" to "minecraft:marker"), "lamp-1")),
         emptyList(),
         listOf(AssetFile.Owned(AssetFile.SELF, Point("", 0.0, 1.0, 0.0, "container", "chest", "", "kitchen"))),
         listOf(AssetFile.Owned(AssetFile.SELF, Area("/kitchen", "", listOf(Box(v(0, 0, 0), v(1, 1, 1)))))),
@@ -65,6 +65,25 @@ class AssetFileTest {
         assertEquals(listOf("area:w/lamp"), read.embedded.keys.toList())
         assertEquals(1, read.asset.entities.size)
         assertArrayEquals(bytes, read.bytes(), "the same asset, the same bytes")
+    }
+
+    @Test
+    fun entityDataIsNbtOfAnySize() {
+        // Far more than the 64 KB an NBT string holds: an item frame's book, a display's long text.
+        val pages = List(2000) { "page $it ".repeat(12) }
+        val book = AssetFile.Entity(0.0, 0.0, 0.0, 0f, 0f, mapOf("id" to "minecraft:item_frame", "Item" to mapOf("pages" to pages)), null)
+        val big = AssetFile(asset().let { a ->
+            AssetFile.Content(a.id, a.name, a.note, a.tags, a.kind, a.theme, a.data, a.size, a.origin, a.sourceWorld, a.sourceMin, a.parts, a.palette,
+                a.blocks, a.blockEntities, a.blockData, a.entities + book, a.furniture, a.points, a.areas, a.copies)
+        }, emptyMap(), 4000)
+        @Suppress("UNCHECKED_CAST")
+        val read = AssetFile.read(big.bytes(), limits).asset.entities[1].nbt!!["Item"] as Map<String, Any>
+        assertEquals(pages, read["pages"])
+
+        // A tool may write it as SNBT instead.
+        val snbt = AssetFile.read(crafted { _, a -> a.first("Entities").apply { remove("Nbt"); put("Snbt", "{id:\"minecraft:marker\"}") } }, limits)
+        assertEquals("{id:\"minecraft:marker\"}", snbt.asset.entities[0].snbt)
+        refused(crafted { _, a -> a.first("Entities").remove("Nbt") }, "neither Nbt nor Snbt")
     }
 
     @Test

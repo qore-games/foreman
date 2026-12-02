@@ -5,6 +5,12 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException
 import games.qore.foreman.server.mcp.ToolError
 import org.bukkit.Bukkit
 import org.bukkit.entity.Entity
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInput
+import java.io.DataInputStream
+import java.io.DataOutput
+import java.io.DataOutputStream
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 
@@ -52,6 +58,9 @@ object EntityNbt {
         val remove: Method = compound.getMethod("remove", String::class.java)
         val copy: Method = compound.getMethod("copy")
         val merge: Method = compound.getMethod("merge", compound)
+        private val io = type("net.minecraft.nbt.NbtIo")
+        val writeBinary: Method = io.getMethod("write", compound, DataOutput::class.java)
+        val readBinary: Method = io.getMethod("read", DataInput::class.java)
         val pathArgument = type("net.minecraft.commands.arguments.NbtPathArgument").getConstructor()
         val parsePath: Method = pathArgument.declaringClass.getMethod("parse", StringReader::class.java)
         val removePath: Method = type("net.minecraft.commands.arguments.NbtPathArgument\$NbtPath").getMethod("remove", type("net.minecraft.nbt.Tag"))
@@ -81,6 +90,13 @@ object EntityNbt {
 
     /** [snbt] as a compound; a [ToolError] saying where it is wrong otherwise. */
     fun parse(snbt: String) = Compound(call(server().parse, null, snbt)!!)
+
+    /** [nbt] as binary NBT, a compound named "" as the server writes it ([Nbt] reads it). */
+    fun bytes(nbt: Compound): ByteArray =
+        ByteArrayOutputStream().also { out -> DataOutputStream(out).use { call(server().writeBinary, null, nbt.tag, it) } }.toByteArray()
+
+    /** Binary NBT, a compound named "" ([Nbt.bytes]), as a compound. */
+    fun compound(bytes: ByteArray) = Compound(call(server().readBinary, null, DataInputStream(ByteArrayInputStream(bytes)))!!)
 
     /** [text] as an NBT path; a [ToolError] saying where it is wrong otherwise. */
     fun path(text: String): Path {

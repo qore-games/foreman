@@ -31,6 +31,7 @@ import org.enginehub.linbus.tree.LinShortTag
 import org.enginehub.linbus.tree.LinStringTag
 import org.enginehub.linbus.tree.LinTag
 import org.enginehub.linbus.tree.LinTagType
+import java.util.Arrays
 import java.util.BitSet
 import java.util.UUID
 
@@ -119,14 +120,14 @@ object AssetFiles {
         // Entities in one order whatever the world's, numbered: their UUIDs in the content are their numbers'.
         val known = copy.entities.map { it.id }
         val zero = known.associateWith { UUID(0L, 0L) }
-        val read = copy.entities.map { e -> snbt(e).let { Triple(e, it, Uuids.replace(it, zero)) } }
-            .sortedWith(compareBy<Triple<AreaAssets.CopiedEntity, String, String>>({ q(it.first.location.y - oy) }, { q(it.first.location.z - oz) },
-                { q(it.first.location.x - ox) }, { Placement.normalize(it.first.location.yaw) }, { it.first.location.pitch }, { it.third }))
+        val read = copy.entities.map { e -> nbt(e).let { Triple(e, it, Nbt.bytes(Uuids.replace(it, zero))) } }
+            .sortedWith(compareBy<Triple<AreaAssets.CopiedEntity, Map<String, Any>, ByteArray>>({ q(it.first.location.y - oy) }, { q(it.first.location.z - oz) },
+                { q(it.first.location.x - ox) }, { Placement.normalize(it.first.location.yaw) }, { it.first.location.pitch }).thenComparing({ it.third }, Arrays::compare))
         val order = read.map { it.first.id }
         val numbers = order.withIndex().associate { (i, id) -> id to AssetFile.uuid(i) }
-        val entities = read.map { (e, snbt, _) ->
+        val entities = read.map { (e, nbt, _) ->
             val l = e.location
-            AssetFile.Entity(q(l.x - ox), q(l.y - oy), q(l.z - oz), Placement.normalize(l.yaw), l.pitch, Uuids.replace(snbt, numbers), e.tag?.let(nesting::owner)?.let { local[it.id] })
+            AssetFile.Entity(q(l.x - ox), q(l.y - oy), q(l.z - oz), Placement.normalize(l.yaw), l.pitch, Uuids.replace(nbt, numbers), e.tag?.let(nesting::owner)?.let { local[it.id] })
         }
         val index = order.withIndex().associate { (i, id) -> id to i }
 
@@ -181,10 +182,10 @@ object AssetFiles {
     }
 
     /**
-     * [e]'s NBT as SNBT, without what says where and when it is (its UUID, position and rotation, its riders' too, the
-     * server's bookkeeping) nor the instance it was pasted by: what it is.
+     * [e]'s NBT, without what says where and when it is (its UUID, position and rotation, its riders' too, the server's
+     * bookkeeping) nor the instance it was pasted by: what it is.
      */
-    private fun snbt(e: AreaAssets.CopiedEntity): String {
+    private fun nbt(e: AreaAssets.CopiedEntity): Map<String, Any> {
         val nbt = EntityNbt.parse(e.snapshot.asString)
         VOLATILE.forEach(nbt::remove)
         val instance = "BukkitValues.\"${AreaAssets.INSTANCE_KEY}\""
@@ -195,7 +196,7 @@ object AssetFiles {
             ((VOLATILE - "Rotation").map { "\"$it\"" } + instance).forEach { EntityNbt.remove(nbt, EntityNbt.path("$riders.$it")) }
             riders += ".Passengers[]"
         }
-        return nbt.toString()
+        return Nbt.read(EntityNbt.bytes(nbt))
     }
 
     /** [v] on the [GRID]. */
@@ -263,7 +264,8 @@ object AssetFiles {
         }
         val factory = Bukkit.getEntityFactory()
         val entities = content.entities.mapIndexed { n, e ->
-            val snapshot = runCatching { factory.createEntitySnapshot(e.snbt) }.getOrElse { throw ToolError("Entity $n of ${content.id} can't be read here: ${it.message}") }
+            val snapshot = runCatching { factory.createEntitySnapshot(e.snbt ?: EntityNbt.compound(Nbt.bytes(e.nbt!!)).toString()) }
+                .getOrElse { throw ToolError("Entity $n of ${content.id} can't be read here: ${it.message}") }
             AreaAssets.CopiedEntity(AssetFile.uuid(n), Location(null, ox + e.x, oy + e.y, oz + e.z, e.yaw, e.pitch), snapshot, e.copy)
         }
         val furniture = content.furniture.map { f -> abs(f.root).let { Furniture.Placed(f.type, it.x(), it.y(), it.z(), f.yaw, f.state, entity = f.entity?.let(AssetFile::uuid)) } }
@@ -620,19 +622,9 @@ object AssetFiles {
         }
     }
 
-    /** Entity UUIDs in NBT and SNBT, as int arrays (`[I;a,b,c,d]`) and as text, put in place of others. */
+    /** Entity UUIDs in NBT, as int arrays and as text, put in place of others. */
     private object Uuids {
-        private val INTS = Regex("""\[I;\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*]""")
         private val TEXT = Regex("""[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}""")
-
-        fun replace(snbt: String, map: Map<UUID, UUID>): String {
-            if (map.isEmpty()) return snbt
-            val ints = INTS.replace(snbt) { m ->
-                val a = IntArray(4) { m.groupValues[it + 1].toLong().toInt() }
-                map[of(a)]?.let { u -> ints(u).joinToString(",", "[I;", "]") } ?: m.value
-            }
-            return text(ints, map)
-        }
 
         @Suppress("UNCHECKED_CAST")
         fun replace(nbt: Map<String, Any>, map: Map<UUID, UUID>): Map<String, Any> = if (map.isEmpty()) nbt else value(nbt, map) as Map<String, Any>
