@@ -34,6 +34,11 @@ import java.util.UUID
  *
  * An asset of several boxes (its [parts]) is copied or turned inside them only: what lies in [source] between them
  * stayed where it was and wasn't copied ([carried] tells a block).
+ *
+ * An [imported] paste builds an asset file into the world: a clipboard paste whose [source] is where the asset stood
+ * when the file was written (its world maybe on another server), and whose result is an asset of its own rather than a
+ * copy: entity data naming entities of the file names them by the file's numbers (`00000000-0000-0000-0000-00000000000n`,
+ * the keys of [entities]).
  */
 class RegionCopyEvent @JvmOverloads constructor(
     val kind: Kind,
@@ -56,6 +61,11 @@ class RegionCopyEvent @JvmOverloads constructor(
     val clipboard: Boolean = false,
     /** The boxes of [source] that were carried, when only those were (max corners exclusive); empty: all of [source]. */
     val parts: List<BoundingBox> = emptyList(),
+    /**
+     * An asset file built into the world (`import_asset`): what it carries is a new asset of its own, not a copy of one
+     * (it is a [clipboard] paste too: [source] is where the file was written from). Give it no identity of a copy.
+     */
+    val imported: Boolean = false,
 ) : Event() {
     enum class Kind { PASTE, MOVE }
 

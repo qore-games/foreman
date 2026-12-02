@@ -78,6 +78,7 @@ nav = [
     { "World objects" = "developers/world-objects.md" },
     { "Panels and relations" = "developers/panels.md" },
     { "Asset library hooks" = "developers/asset-library.md" },
+    { "Asset files" = "developers/asset-files.md" },
     { "FurnitureProvider" = "developers/furniture.md" },
     { "Network profiles" = "developers/network-profiles.md" },
     { "Building from source" = "developers/building.md" },

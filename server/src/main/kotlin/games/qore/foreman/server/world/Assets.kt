@@ -17,7 +17,8 @@ import java.io.FileOutputStream
  * `<name>.yml` next to it: `description`, `tags`, `size`. Players curate it with `/foreman asset save`. Schematics in
  * WorldEdit's own folder are listed too, as `fawe/<name>` (read only). An index (`.index.yml`) keeps what reading a
  * schematic tells: size, main blocks and a guessed category, so listings stay fast. Folders starting with `_` are left
- * out of listings (`_backup/…`) but can be pasted by name.
+ * out of listings (`_backup/…`) but can be pasted by name. Asset files (`<name>.fasset`, [AssetFile]) sit beside them,
+ * listed as files to import.
  */
 class Assets(private val folder: File, private val fawe: File?) {
     data class Asset(
@@ -52,6 +53,24 @@ class Assets(private val folder: File, private val fawe: File?) {
     }.sortedBy { it.name }
 
     fun get(name: String): Asset = list(hidden = true).firstOrNull { it.name == name } ?: throw ToolError("No asset '$name' (see list_assets)")
+
+    /** The asset files ([AssetFile]) of the library by their path in it (`houses/cottage.fasset`), those in folders starting with `_` only when [hidden]. */
+    fun files(hidden: Boolean = false): List<Pair<String, File>> = folder.walkTopDown()
+        .onEnter { hidden || it == folder || !it.name.startsWith("_") }
+        .filter { it.isFile && it.extension == AssetFile.EXTENSION }
+        .map { it.relativeTo(folder).path.replace(File.separatorChar, '/') to it }
+        .sortedBy { it.first }.toList()
+
+    /** The asset file at [path] in the library, `.fasset` added when it lacks it; refused outside the library. */
+    fun file(path: String): File {
+        val clean = path.trim().removePrefix("/").let { if (it.endsWith(".${AssetFile.EXTENSION}")) it else "$it.${AssetFile.EXTENSION}" }
+        if (!clean.matches(Regex("[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*")) || clean.split('/').any { it == ".." || it == "." })
+            throw ToolError("A file is a path in the asset library: letters, digits, _ . - and / for folders ('$path')")
+        return File(folder, clean)
+    }
+
+    /** Where [file] is in the library, as [files] names it. */
+    fun path(file: File): String = file.relativeTo(folder).path.replace(File.separatorChar, '/')
 
     fun read(asset: Asset): Clipboard {
         val format = ClipboardFormats.findByFile(asset.file) ?: throw ToolError("Unknown schematic format: ${asset.file.name}")

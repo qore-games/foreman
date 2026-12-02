@@ -109,11 +109,11 @@ class Placement(val origin: BlockVector3, val rotate: Int, val position: BlockVe
     /** The event telling plugins [source] (of which only [parts], when several) went where this puts it. */
     fun event(
         kind: RegionCopyEvent.Kind, sourceWorld: World, source: Box, world: World, entities: Map<UUID, UUID>, clipboard: Boolean = false,
-        parts: List<Box> = emptyList(),
+        parts: List<Box> = emptyList(), imported: Boolean = false,
     ) = RegionCopyEvent(
         kind, sourceWorld, bounds(source), world, bounds(box(source)), BlockVector(origin.x(), origin.y(), origin.z()),
         position.subtract(origin).let { BlockVector(it.x(), it.y(), it.z()) }, rotate, entities, mirror, clipboard,
-        if (parts.size > 1) parts.map(::bounds) else emptyList(),
+        if (parts.size > 1) parts.map(::bounds) else emptyList(), imported,
     )
 
     companion object {
@@ -121,8 +121,11 @@ class Placement(val origin: BlockVector3, val rotate: Int, val position: BlockVe
         fun around(box: Box, rotate: Int, offset: BlockVector3 = BlockVector3.ZERO): Placement =
             AreaAssets.origin(box).let { Placement(it, rotate, it.add(offset)) }
 
-        /** [yaw] in [-180, 180). */
-        fun normalize(yaw: Float): Float = ((yaw % 360f + 540f) % 360f) - 180f
+        /** [yaw] in [-180, 180), exactly: the same yaw in range comes back unchanged (copies of copies keep their numbers). */
+        fun normalize(yaw: Float): Float {
+            val y = yaw % 360f
+            return if (y >= 180f) y - 360f else if (y < -180f) y + 360f else y
+        }
 
         fun bounds(b: Box) = BoundingBox(b.min.x().toDouble(), b.min.y().toDouble(), b.min.z().toDouble(), b.max.x() + 1.0, b.max.y() + 1.0, b.max.z() + 1.0)
     }

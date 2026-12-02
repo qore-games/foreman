@@ -65,12 +65,13 @@ object AssetTools {
                 "and areas tagged `asset` in the loaded worlds (area:<world>/<area>, with their furniture and display " +
                 "entities): name, category, size [x, y, z], main blocks, tags, description. An asset area of several boxes " +
                 "says how many parts: only what is inside them is the asset (counted, previewed, pasted); an anchored one, " +
-                "its anchor (the block pastes put at their position). Run index_assets after adding schematics.",
+                "its anchor (the block pastes put at their position). Asset files " +
+                "(.fasset, export_asset) are listed as files to import (import_asset). Run index_assets after adding schematics.",
             schema {
                 string("filter", "Only names, tags, blocks or descriptions containing this text", required = false)
                 enum("category", listOf("tree", "plant", "rock", "ruin", "structure"), "Only this category", required = false)
-                enum("format", listOf("text", "json"), "text (default), or json for programs: an array of {id, source: area|file, " +
-                    "world?, size?, parts?, origin? (the block pastes put at their position, from the min corner), anchor? (world), tags, description, category?, blocks, furniture?, displays?}", required = false)
+                enum("format", listOf("text", "json"), "text (default), or json for programs: an array of {id, source: area|file|fasset, " +
+                    "world?, size?, parts?, origin? (the block pastes put at their position, from the min corner), anchor? (world), tags, description, category?, blocks?, furniture?, displays?, entities?, asset?, embedded?, bytes?}", required = false)
             },
         ) { args -> listAssets(plugin, args) },
 
@@ -257,9 +258,11 @@ object AssetTools {
             (filter == null || name.lowercase().contains(filter) || description.lowercase().contains(filter) || tags.any { it.contains(filter) } || blocks.any { it.contains(filter) })
         val files = plugin.assets.list().filter { matches(it.name, it.category, it.description, it.tags, it.blocks) }
         val areas = AreaAssets.info(plugin, AreaAssets.all(plugin.worlds)).filter { matches(it.id, it.category, it.area.note, it.tags, it.blocks) }
+        val packed = AssetFileTools.summaries(plugin).filter { matches(it.path + " " + it.content.id, null, it.content.note, it.content.tags, emptyList()) }
         if (json) return ToolResult.text(GsonBuilder().disableHtmlEscaping().create().toJson(JsonArray().apply {
             files.forEach { add(json(it)) }
             areas.forEach { add(json(it)) }
+            packed.forEach { add(AssetFileTools.json(it)) }
         }))
         val unindexed = files.count { it.category == null }
         val lines = files.map { a ->
@@ -274,7 +277,7 @@ object AssetTools {
                 (if (a.tags.isNotEmpty()) " [${a.tags.joinToString(", ")}]" else "") +
                 listOfNotNull(a.furniture.takeIf { it > 0 }?.let { "$it furniture" }, a.displays.takeIf { it > 0 }?.let { "$it displays" }).let { if (it.isEmpty()) "" else " " + it.joinToString(", ") } +
                 (if (a.area.note.isNotEmpty()) " — ${a.area.note}" else "")
-        }
+        } + packed.map(AssetFileTools::line)
         return ToolResult.text(
             if (lines.isEmpty()) "No assets" + (if (filter != null || category != null) " matching" else "") + ". Players add some with /foreman asset save, " +
                 "by tagging an area `asset` (set_mark tags, /foreman tag), or put .schem files in WorldEdit's schematics folder."

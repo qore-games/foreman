@@ -67,6 +67,8 @@ enum class ForemanTool(val id: String, val group: String, val requires: String? 
     PASTE_ASSET("paste_asset", "Assets", WORLD_EDIT),
     COPY_REGION("copy_region", "Assets", WORLD_EDIT),
     SAVE_ASSET("save_asset", "Assets", WORLD_EDIT),
+    EXPORT_ASSET("export_asset", "Assets", WORLD_EDIT),
+    IMPORT_ASSET("import_asset", "Assets", WORLD_EDIT),
     DEFINE_ASSET("define_asset", "Assets", WORLD_EDIT),
     FIT_ASSET("fit_asset", "Assets", WORLD_EDIT),
     RESIZE_ASSET("resize_asset", "Assets", WORLD_EDIT),

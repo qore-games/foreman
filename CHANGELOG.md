@@ -70,7 +70,17 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
   `fit_asset`, `resize_asset`) anchors it at its old bottom centre first, so trimming it to tight parts moves neither
   new pastes nor its copies at their next sync; `move_asset` carries the anchor. `set_mark` and `define_asset` take
   `anchor` to set it on purpose; `list_assets` (`anchor`, `origin`) and `asset_content` (`origin`) show it, the mod's
-  placement box and ghost stand on it and the asset tool marks it.
+  placement box and ghost stand on it and the asset tool marks it; asset files keep it as their `Origin`.
+- **Asset files.** `export_asset` writes an asset area with everything in it into one `.fasset` file of the library
+  (gzipped NBT): its blocks inside its parts (block entities included), plugins' block data, entities, furniture,
+  points and areas, its note, tags and data, and its nested copies with the asset areas they copy embedded, so the file
+  stands alone. The same asset always gives the same bytes (sorted, entities numbered instead of their UUIDs, no
+  times), so files diff cleanly in git. `import_asset` builds one in any world as an asset area of its own: its copies
+  link to this server's assets of the same ids (saying when one's content differs) or to the embedded ones, imported
+  first beside it; refused onto an area's name (`replace`) or where something stands (`allow_overlap`); one undo step.
+  `list_assets` lists the files to import. The format is documented for other tools (Developers: Asset files);
+  `RegionCopyEvent.imported` tells plugins a paste is an import.
+- Pastes keep an entity's yaw exactly when they don't turn it (a yaw of 37.3 stayed 37.3 only to a float's last bits).
 - **World objects.** Plugins declare the kinds of things they draw with entities (`ForemanObjects` in
   `foreman-server-api`: a point placed by one anchor, or a line by its two ends, with typed fields like layout types and
   a handler that finds, makes, changes and removes them), and builders edit them without Foreman knowing what they

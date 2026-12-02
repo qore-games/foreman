@@ -10,11 +10,12 @@ their furniture and display entities.
 | `save_asset` | The AI saves a box of the world |
 | `/foreman asset new <name> [tags…]`, `define_asset` | Makes an [asset area](#assets-from-areas) (of your WorldEdit selection) |
 | `index_assets` | Reads new or changed schematics: size, main blocks, a guessed category (tree, plant, rock, ruin, structure) |
-| `list_assets`, `preview_asset` | Browse them (`format: json` for programs), render one from four sides, or `views` square images around it |
+| `list_assets`, `preview_asset` | Browse them (`format: json` for programs; [asset files](#asset-files) are listed as files to import), render one from four sides, or `views` square images around it |
 | `asset_content` | What one holds, for a program to draw it (the mod's [placement ghost](../client/library.md#the-ghost)) or for the AI to read it without a render: see [below](#asset-content) |
 | `paste_asset` | Paste one, its bottom center at a position, turned by quarter turns and [mirrored](#mirrored-pastes); one undo step, recorded as an [instance](#instances) that can be removed, turned or synced with its asset |
 | `scatter_assets` | Scatter some over an area, each on the ground, spaced and turned |
 | `copy_region` | Copies (or cuts) a box into your [clipboard](#clipboards), which `paste_asset {name: "clipboard"}` pastes |
+| `export_asset`, `import_asset` | Write an asset area with everything in it to one [file](#asset-files), and build one in any world |
 
 Schematics can sit in subfolders (`houses/small_cottage`); folders starting with `_` are left out of listings but
 can still be pasted by name. WorldEdit's own schematics are listed as `fawe/<name>`, read only.
@@ -79,8 +80,9 @@ an asset a turn would shift by a block).
 Set it on purpose with `set_mark {name, anchor: [x, y, z]}` or `define_asset {…, anchor}`: moving it shifts what
 syncs put in the existing copies (their origin stays where it was pasted). It may lie outside the asset's boxes (a
 street level below its lowest part). `list_assets` shows it (`anchor`, and `origin` from the min corner),
-`asset_content` gives `origin`, the mod's placement box and ghost stand on it, and the asset tool marks it. Assets
-without an anchor paste as they always did.
+`asset_content` gives `origin`, the mod's placement box and ghost stand on it, and the asset tool marks it. Asset
+files keep it as their `Origin`; an import anchors the new area at its position. Assets without an anchor paste as
+they always did.
 
 ## Asset content
 
@@ -328,6 +330,34 @@ often as needed, into any loaded world. `asset_content {name: "clipboard"}` read
   with it, so plugins following copies scope its objects to it, its points and areas named after it, undo, delete and
   turn as any copy. The copies of assets lying in the box are pasted as copies nested in it that still follow their own
   assets; a detached copy among them is plain content.
+
+## Asset files
+
+An asset area holds more than a schematic can: its parts, plugins' block data, furniture, points and areas, its note,
+tags and data, and copies of other assets nested in it. `export_asset {name, file?}` writes all of it into one file of
+the library (`plugins/Foreman/assets/<file>.fasset`, subfolders allowed; the area's name by default), with the asset
+areas its nested copies copy embedded, so that the file stands alone: to move an asset to another world or server, keep
+it in git, back it up. It returns the file's path and size and what it holds, and names the copies' assets it couldn't
+embed (a schematic's: the server it goes to needs it in its library). The same asset always gives the same bytes: a
+file changes only when the asset did. The format is open, for other tools: [Asset files](../developers/asset-files.md).
+
+`list_assets` lists the library's `.fasset` files as files to import. `import_asset {file, position, world?, name?}`
+builds one as an asset area of its own, its bottom centre at `position` (as `paste_asset`, not turned): its blocks
+(air included, inside its parts), block data, entities, furniture (taken in by its plugin, else placed again), points
+and areas, its area (tagged `asset`, the file's note, tags and data, named `name` or as in the file). Its nested copies
+become copies of the assets the file embeds:
+
+- an embedded asset whose id this server has (`area:<world>/<area>`, its world loaded) is linked to: the copies follow
+  this server's asset, and the result says whether its content is the file's;
+- one it lacks is imported first, beside the main one: east of it, in a row, each where nothing stands, under its own
+  name in the target world (another when that is taken).
+
+The copies get the world's next free ids; their points and areas are named after them, those named after the asset
+after its new name. It refuses an area name the world has (`replace: true` takes it: that area becomes this asset,
+what stood in its boxes staying as it is) and ground where something stands: blocks, entities, assets, claims, copies
+(`allow_overlap: true` builds over them). One undo step takes back the asset and those imported beside it. Plugins
+follow through [`RegionCopyEvent`](../developers/asset-library.md#regioncopyevent), with `imported` true: as a
+clipboard's paste, its `source` where the asset was when the file was written.
 
 ## Open in library
 
