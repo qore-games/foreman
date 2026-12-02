@@ -91,7 +91,9 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
   every length checked against the bytes left, each asset `max-edit-blocks` big at most (an import with what it builds
   beside it too, an export too), and a file whose content doesn't hold together (blocks naming no palette entry,
   entities, points or areas far outside its bounds, entities or owners it hasn't, names worlds don't have) is refused,
-  saying what is wrong.
+  saying what is wrong. Its `Version` is the lowest format version that reads it correctly: keys a reader doesn't know
+  are ignored, so later additions older readers can do without leave files readable. Developers: Asset layers is a
+  proposal (not built) for variants of an asset as layers of changes over it, a winter house over its base.
 - Pastes keep an entity's yaw exactly when they don't turn it (a yaw of 37.3 stayed 37.3 only to a float's last bits).
 - **World objects.** Plugins declare the kinds of things they draw with entities (`ForemanObjects` in
   `foreman-server-api`: a point placed by one anchor, or a line by its two ends, with typed fields like layout types and

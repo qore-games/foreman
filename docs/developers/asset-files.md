@@ -59,7 +59,7 @@ Blocks are counted from the min corner of the asset's bounds (the union of its p
 
 | Key | Type | What |
 |---|---|---|
-| `Version` | int | `1`. A reader refuses a greater one |
+| `Version` | int | `1`. A reader refuses a greater one ([versions](#versions)) |
 | `DataVersion` | int | The Minecraft data version of the server that wrote it: block states, block entities and entity NBT are in that version's format |
 | `Asset` | compound | The asset ([below](#an-asset)) |
 | `Embedded` | compound | The assets its nested copies copy (theirs too), by asset id (`area:<world>/<area>`), each an asset compound like `Asset`. Absent when there are none |
@@ -161,6 +161,15 @@ id.
 | `Box`, `Parts` | int array (6), list of int array (6) | Where it lies: its bounds and its parts |
 | `Entities` | int array | Pairs: an entity's index in its asset's `Entities` (-1 when unknown) and the same entity's copy among this asset's `Entities` |
 | `Written` | byte array | The blocks its paste wrote, a bit per block of its `Box` (x fastest, then z, then y; the bits of a little-endian bit set, as Java's `BitSet.toByteArray`) |
+
+## Versions
+
+`Version` is the lowest version of this format that reads the file correctly. A writer writes `1` unless the file
+holds something a reader of version 1 would get wrong; a reader refuses a file of a greater version, and ignores the
+keys it doesn't know, at every level. So a key added later that older readers can do without (a note for other tools,
+the [layers](asset-layers.md) a base carries) leaves files readable everywhere, and one they can't (a file that holds no
+`Asset`) is refused with a clear message rather than misread. The root keys `Layer`, `Layers` and `Variants` are
+reserved for [asset layers](asset-layers.md), a proposal.
 
 ## Building one
 

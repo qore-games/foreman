@@ -79,6 +79,7 @@ nav = [
     { "Panels and relations" = "developers/panels.md" },
     { "Asset library hooks" = "developers/asset-library.md" },
     { "Asset files" = "developers/asset-files.md" },
+    { "Asset layers (proposal)" = "developers/asset-layers.md" },
     { "FurnitureProvider" = "developers/furniture.md" },
     { "Network profiles" = "developers/network-profiles.md" },
     { "Building from source" = "developers/building.md" },
