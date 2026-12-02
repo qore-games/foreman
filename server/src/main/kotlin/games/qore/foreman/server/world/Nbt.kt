@@ -3,10 +3,11 @@ package games.qore.foreman.server.world
 import games.qore.foreman.server.mcp.ToolError
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.DataInput
 import java.io.DataInputStream
 import java.io.DataOutput
 import java.io.DataOutputStream
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
@@ -15,7 +16,7 @@ import java.util.zip.GZIPOutputStream
  * ([AssetFile]) and the block data they carry. Tags are plain values: Byte, Short, Int, Long, Float, Double, ByteArray,
  * String, List (of one tag type; an empty one is written as a list of End), Map<String, *> (a compound), IntArray and
  * LongArray. Compounds are written with their keys sorted, so the same content always gives the same bytes; they read
- * back in their order in the file.
+ * back in their order in the file. Lists of numbers read back as lists over primitive arrays.
  */
 object Nbt {
     private const val END = 0
@@ -32,15 +33,23 @@ object Nbt {
     private const val INT_ARRAY = 11
     private const val LONG_ARRAY = 12
 
+    /** Bytes of NBT per value read at most, for NBT read with a limit. */
+    const val BYTES_PER_VALUE = 16
+
     /** [root] as a compound named "", gzipped: a file. The gzip header holds no time, so the bytes depend on [root] alone. */
     fun gzip(root: Map<String, Any>): ByteArray =
         ByteArrayOutputStream().also { out -> DataOutputStream(GZIPOutputStream(out)).use { write(root, it) } }.toByteArray()
 
-    /** The root compound of gzipped NBT (a file), or of plain NBT. */
-    fun read(bytes: ByteArray): Map<String, Any> {
+    /**
+     * The root compound of gzipped NBT (a file), or of plain NBT, refused when it holds more than [maxBytes] of NBT once
+     * unpacked. Every length is checked against the bytes left before anything is allocated, and the values read against
+     * a budget of one per [BYTES_PER_VALUE] bytes of [maxBytes] (a list of empty compounds weighs little in a file, much
+     * in memory).
+     */
+    fun read(bytes: ByteArray, maxBytes: Long = Long.MAX_VALUE): Map<String, Any> {
         val gzipped = bytes.size > 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()
-        val input = if (gzipped) GZIPInputStream(ByteArrayInputStream(bytes)) else ByteArrayInputStream(bytes)
-        return DataInputStream(input.buffered()).use { read(it as DataInput) }
+        val input = if (gzipped) GZIPInputStream(ByteArrayInputStream(bytes)).buffered() else ByteArrayInputStream(bytes)
+        return Reader(input, if (gzipped) maxBytes else minOf(maxBytes, bytes.size.toLong()), maxBytes != Long.MAX_VALUE).root()
     }
 
     /** [root] as plain NBT, a compound named "" (what a persistent data container serializes to). */
@@ -50,14 +59,6 @@ object Nbt {
         out.writeByte(COMPOUND)
         out.writeUTF("")
         payload(root, out)
-    }
-
-    fun read(input: DataInput): Map<String, Any> {
-        val type = input.readByte().toInt()
-        if (type != COMPOUND) throw ToolError("Not NBT: its root is not a compound (tag type $type)")
-        input.readUTF()
-        @Suppress("UNCHECKED_CAST")
-        return payload(COMPOUND, input, 0) as Map<String, Any>
     }
 
     private fun type(v: Any): Int = when (v) {
@@ -86,7 +87,7 @@ object Nbt {
             is Float -> out.writeFloat(v)
             is Double -> out.writeDouble(v)
             is ByteArray -> { out.writeInt(v.size); out.write(v) }
-            is String -> out.writeUTF(v)
+            is String -> utf(v, out)
             is List<*> -> {
                 val type = v.firstOrNull()?.let(::type) ?: END
                 out.writeByte(type)
@@ -100,8 +101,12 @@ object Nbt {
                 for (key in v.keys.map { it as String }.sorted()) {
                     val e = v[key] ?: continue
                     out.writeByte(type(e))
-                    out.writeUTF(key)
-                    payload(e, out)
+                    utf(key, out)
+                    try {
+                        payload(e, out)
+                    } catch (x: ToolError) {
+                        throw ToolError("$key: ${x.message}")
+                    }
                 }
                 out.writeByte(END)
             }
@@ -110,33 +115,99 @@ object Nbt {
         }
     }
 
-    private fun payload(type: Int, input: DataInput, depth: Int): Any {
-        if (depth > 512) throw ToolError("NBT nested too deep")
-        return when (type) {
-            BYTE -> input.readByte()
-            SHORT -> input.readShort()
-            INT -> input.readInt()
-            LONG -> input.readLong()
-            FLOAT -> input.readFloat()
-            DOUBLE -> input.readDouble()
-            BYTE_ARRAY -> ByteArray(size(input)).also { input.readFully(it) }
-            STRING -> input.readUTF()
-            LIST -> {
-                val of = input.readByte().toInt()
-                List(size(input)) { payload(of, input, depth + 1) }
-            }
-            COMPOUND -> LinkedHashMap<String, Any>().also { map ->
-                while (true) {
-                    val t = input.readByte().toInt()
-                    if (t == END) break
-                    map[input.readUTF()] = payload(t, input, depth + 1)
+    /** [s] as NBT writes text: modified UTF-8 of 65535 bytes at most. */
+    private fun utf(s: String, out: DataOutput) {
+        val length = s.sumOf { c -> if (c.code in 1..0x7F) 1L else if (c.code <= 0x7FF) 2L else 3L }
+        if (length > 65535) throw ToolError("a text of $length bytes, more than NBT holds (65535)")
+        out.writeUTF(s)
+    }
+
+    /** Smallest payload of a tag of [type], in bytes: what a list of them takes at least per element. */
+    private fun least(type: Int) = when (type) {
+        BYTE, COMPOUND -> 1
+        SHORT, STRING -> 2
+        INT, FLOAT, BYTE_ARRAY, INT_ARRAY, LONG_ARRAY -> 4
+        LIST -> 5
+        LONG, DOUBLE -> 8
+        else -> 0
+    }
+
+    /** Reads NBT from [input], [limit] bytes of it at most ([budget]: values counted too). */
+    private class Reader(input: InputStream, private val limit: Long, budget: Boolean) {
+        private val counted = Counted(input, limit)
+        private val data = DataInputStream(counted)
+        private var values = if (budget) limit / BYTES_PER_VALUE + 64 else Long.MAX_VALUE
+
+        fun root(): Map<String, Any> = data.use {
+            val type = data.readByte().toInt()
+            if (type != COMPOUND) throw ToolError("Not NBT: its root is not a compound (tag type $type)")
+            data.readUTF()
+            @Suppress("UNCHECKED_CAST")
+            payload(COMPOUND, 0) as Map<String, Any>
+        }
+
+        private fun payload(type: Int, depth: Int): Any {
+            if (depth > 512) throw ToolError("NBT nested too deep")
+            if (--values < 0) throw ToolError("Not NBT: more values than ${limit / BYTES_PER_VALUE} in $limit bytes")
+            return when (type) {
+                BYTE -> data.readByte()
+                SHORT -> data.readShort()
+                INT -> data.readInt()
+                LONG -> data.readLong()
+                FLOAT -> data.readFloat()
+                DOUBLE -> data.readDouble()
+                BYTE_ARRAY -> ByteArray(size(1)).also { data.readFully(it) }
+                STRING -> data.readUTF()
+                LIST -> {
+                    val of = data.readByte().toInt()
+                    val n = size(least(of))
+                    if (n > 0 && least(of) == 0) throw ToolError("Not NBT: a list of $n tags of type $of")
+                    when (of) {
+                        BYTE -> ByteArray(n).also { data.readFully(it) }.asList()
+                        SHORT -> ShortArray(n) { data.readShort() }.asList()
+                        INT -> IntArray(n) { data.readInt() }.asList()
+                        LONG -> LongArray(n) { data.readLong() }.asList()
+                        FLOAT -> FloatArray(n) { data.readFloat() }.asList()
+                        DOUBLE -> DoubleArray(n) { data.readDouble() }.asList()
+                        else -> List(n) { payload(of, depth + 1) }
+                    }
                 }
+                COMPOUND -> LinkedHashMap<String, Any>().also { map ->
+                    while (true) {
+                        val t = data.readByte().toInt()
+                        if (t == END) break
+                        map[data.readUTF()] = payload(t, depth + 1)
+                    }
+                }
+                INT_ARRAY -> IntArray(size(4)) { data.readInt() }
+                LONG_ARRAY -> LongArray(size(8)) { data.readLong() }
+                else -> throw ToolError("Not NBT: unknown tag type $type")
             }
-            INT_ARRAY -> IntArray(size(input)) { input.readInt() }
-            LONG_ARRAY -> LongArray(size(input)) { input.readLong() }
-            else -> throw ToolError("Not NBT: unknown tag type $type")
+        }
+
+        /** A length read, of elements of at least [each] bytes: refused when they can't fit in the bytes left. */
+        private fun size(each: Int): Int {
+            val n = data.readInt()
+            val left = limit - counted.count
+            if (n < 0 || n.toLong() * each > left) throw ToolError("Not NBT: a length of $n, with $left bytes left")
+            return n
         }
     }
 
-    private fun size(input: DataInput): Int = input.readInt().also { if (it < 0 || it > 1 shl 28) throw ToolError("Not NBT: a length of $it") }
+    /** [input], counted: reading more than [limit] bytes of it is an error. */
+    private class Counted(input: InputStream, private val limit: Long) : FilterInputStream(input) {
+        var count = 0L
+            private set
+
+        override fun read(): Int = super.read().also { if (it >= 0) add(1) }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) add(it.toLong()) }
+
+        override fun skip(n: Long): Long = super.skip(n).also { add(it) }
+
+        private fun add(n: Long) {
+            count += n
+            if (count > limit) throw ToolError("more than $limit bytes of NBT once unpacked")
+        }
+    }
 }

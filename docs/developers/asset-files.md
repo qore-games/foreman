@@ -8,6 +8,23 @@ git, back it up. `export_asset` writes one into the asset library, `import_asset
 The file is [NBT](https://minecraft.wiki/w/NBT_format), gzipped, like a schematic: a root compound named `""`. Readers
 take what they know and leave the rest; a key not listed here is ignored.
 
+## What a reader checks
+
+Foreman reads a file within limits, and refuses it, saying why, rather than build something it doesn't hold together:
+
+- its size, gzipped (`limits.max-asset-file-mb`, 8 MB by default) and unpacked (`limits.max-asset-data-mb`, 64 MB):
+  every length (an array's, a list's) is checked against the bytes left before anything is allocated, and one value at
+  most is read per 16 bytes;
+- each asset's `Size`: every side above 0, the volume at most `limits.max-edit-blocks`; `Blocks` holds exactly one
+  varint per block of it, each at most the palette's size;
+- what it holds stands near its bounds: parts, block entities and block data inside them; entities, points,
+  furniture, areas and nested copies (their boxes and parts) within 16 blocks of them (where an entity may stand and
+  show its model); its `Origin` no farther from them than their longest side and 16 blocks;
+- what it names, it has: furniture's and copies' entities among its `Entities`, owners and parents among its copies,
+  `Embedded` keys equal to the ids of the assets under them;
+- names are as worlds have them: one word (no spaces nor control characters), tags lowercase, copy ids as written
+  below, asset ids `area:<world>/<area>` or a schematic's name.
+
 ## Why not a schematic
 
 A schematic holds blocks, block entities and entities. An asset also has parts (only what is inside them is the asset),

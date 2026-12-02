@@ -50,7 +50,8 @@ class Foreman : JavaPlugin() {
         const val AUDIT_FILE = "audit.log"
     }
 
-    data class Limits(val maxEditBlocks: Int, val maxReadBlocks: Int, val maxRenderBlocks: Int)
+    /** config.yml `limits`: blocks per edit, read and render, and what an asset file may weigh gzipped and unpacked. */
+    data class Limits(val maxEditBlocks: Int, val maxReadBlocks: Int, val maxRenderBlocks: Int, val maxAssetFileBytes: Long, val maxAssetDataBytes: Long)
 
     lateinit var limits: Limits
     /** What this server offers (`preset`, `features:`), read before the other plugins enable. */
@@ -107,6 +108,8 @@ class Foreman : JavaPlugin() {
             config.getInt("limits.max-edit-blocks", 1_000_000),
             config.getInt("limits.max-read-blocks", 20_000),
             config.getInt("limits.max-render-blocks", 800_000),
+            (config.getDouble("limits.max-asset-file-mb", 8.0) * 1048576).toLong(),
+            (config.getDouble("limits.max-asset-data-mb", 64.0) * 1048576).toLong(),
         )
         stylesFolder = File(dataFolder, "styles")
         lessons = Lessons(File(dataFolder, "lessons.md"))

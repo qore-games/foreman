@@ -359,6 +359,13 @@ what stood in its boxes staying as it is) and ground where something stands: blo
 follow through [`RegionCopyEvent`](../developers/asset-library.md#regioncopyevent), with `imported` true: as a
 clipboard's paste, its `source` where the asset was when the file was written.
 
+Files are kept small and checked before anything is built: a file over `limits.max-asset-file-mb` (8 MB gzipped by
+default) or `limits.max-asset-data-mb` (64 MB once unpacked) is neither written nor read (`list_assets` leaves it out),
+each asset in one is at most `limits.max-edit-blocks` big (an import with the assets it builds beside it too), and one
+whose content doesn't hold together (blocks naming no palette entry, entities, points or areas far outside its
+bounds, copies naming entities or owners it hasn't, names worlds don't have) is refused, saying what is wrong
+([Setup](setup.md)).
+
 ## Open in library
 
 `open_asset_source` takes the player whose session calls it to the area an asset comes from (`instance` or `asset`), in

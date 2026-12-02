@@ -54,8 +54,8 @@ object AssetFileTools {
     private fun export(plugin: Foreman, args: Args): ToolResult {
         val area = AreaAssets.get(plugin.worlds, args.string("name"))
         val file = plugin.assets.file(args.string("file", null) ?: area.name)
-        val export = AssetFiles.export(plugin, area)
-        val bytes = export.file.bytes()
+        val export = AssetFiles.export(plugin, area, plugin.limits.maxEditBlocks.toLong())
+        val bytes = export.file.bytes(limits(plugin))
         val before = if (file.exists()) file.readBytes() else null
         file.parentFile.mkdirs()
         file.writeBytes(bytes)
@@ -76,7 +76,7 @@ object AssetFileTools {
         val path = args.string("file")
         val file = plugin.assets.file(path)
         if (!file.isFile) throw ToolError("No asset file ${plugin.assets.path(file)} in the library (list_assets lists them)")
-        val asset = AssetFile.read(file.readBytes())
+        val asset = AssetFile.read(file, limits(plugin))
         val position = args.vec("position")
         val name = args.string("name", null) ?: asset.asset.name
         if (!name.matches(Regex("[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*"))) throw ToolError("An asset's name is letters, digits, _ . - and /: '$name'")
@@ -92,6 +92,9 @@ object AssetFileTools {
             (listOf(main) + imported.beside).flatMap { it.renamed }.let { if (it.isEmpty()) "" else "\nAreas renamed (their names were taken): ${it.joinToString(", ")}." }
         return InspectTools.result(plugin, world, text, imported.beside.fold(main.box) { a, b -> a.union(b.box) }, args, AreaAssets.id(main.area))
     }
+
+    /** What an asset file may weigh and hold on this server (config.yml `limits`). */
+    private fun limits(plugin: Foreman) = AssetFile.Limits(plugin.limits.maxAssetFileBytes, plugin.limits.maxAssetDataBytes, plugin.limits.maxEditBlocks.toLong())
 
     /** What [b] brought, in words. */
     private fun built(b: AssetFiles.Built): List<String> = listOfNotNull(
@@ -127,14 +130,14 @@ object AssetFileTools {
 
     private val summaries = HashMap<String, Pair<Long, Summary?>>()
 
-    /** The library's asset files, read again when they change; unreadable ones left out. */
+    /** The library's asset files, read again when they change; unreadable ones (or over the limits) left out. */
     fun summaries(plugin: Foreman): List<Summary> = plugin.assets.files().mapNotNull { (path, file) ->
         val stamp = file.lastModified() xor file.length()
-        synchronized(summaries) { summaries[path]?.takeIf { it.first == stamp } }?.second ?: read(path, file).also { synchronized(summaries) { summaries[path] = stamp to it } }
+        synchronized(summaries) { summaries[path]?.takeIf { it.first == stamp } }?.second ?: read(plugin, path, file).also { synchronized(summaries) { summaries[path] = stamp to it } }
     }
 
-    private fun read(path: String, file: File): Summary? =
-        runCatching { AssetFile.read(file.readBytes()).let { Summary(path, it.asset, it.embedded.keys.sorted(), file.length()) } }.getOrNull()
+    private fun read(plugin: Foreman, path: String, file: File): Summary? =
+        runCatching { AssetFile.read(file, limits(plugin)).let { Summary(path, it.asset, it.embedded.keys.sorted(), file.length()) } }.getOrNull()
 
     /** [s] as a line of list_assets. */
     fun line(s: Summary): String {

@@ -69,6 +69,10 @@ limits:
   max-edit-blocks: 1000000
   max-read-blocks: 20000
   max-render-blocks: 800000
+  # Asset files (.fasset): the most one may weigh, gzipped and once unpacked. Bigger ones are neither written
+  # (export_asset) nor read (import_asset, list_assets); each asset in one is max-edit-blocks big at most.
+  max-asset-file-mb: 8
+  max-asset-data-mb: 64
 
 # Blocks whose exact states resource packs draw as custom blocks: rotated and mirrored pastes keep their states
 # (see Assets, "Custom-block carriers"). [] turns them all.

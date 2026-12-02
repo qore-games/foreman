@@ -85,7 +85,12 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
   link to this server's assets of the same ids (saying when one's content differs) or to the embedded ones, imported
   first beside it; refused onto an area's name (`replace`) or where something stands (`allow_overlap`); one undo step.
   `list_assets` lists the files to import. The format is documented for other tools (Developers: Asset files);
-  `RegionCopyEvent.imported` tells plugins a paste is an import.
+  `RegionCopyEvent.imported` tells plugins a paste is an import. Files stay small and are checked before anything is
+  built: `limits.max-asset-file-mb` (8 MB gzipped) and `limits.max-asset-data-mb` (64 MB unpacked) in `config.yml`,
+  every length checked against the bytes left, each asset `max-edit-blocks` big at most (an import with what it builds
+  beside it too, an export too), and a file whose content doesn't hold together (blocks naming no palette entry,
+  entities, points or areas far outside its bounds, entities or owners it hasn't, names worlds don't have) is refused,
+  saying what is wrong.
 - Pastes keep an entity's yaw exactly when they don't turn it (a yaw of 37.3 stayed 37.3 only to a float's last bits).
 - **World objects.** Plugins declare the kinds of things they draw with entities (`ForemanObjects` in
   `foreman-server-api`: a point placed by one anchor, or a line by its two ends, with typed fields like layout types and

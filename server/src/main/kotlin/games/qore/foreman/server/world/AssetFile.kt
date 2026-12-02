@@ -8,6 +8,7 @@ import com.google.gson.JsonParser
 import com.sk89q.worldedit.math.BlockVector3
 import games.qore.foreman.server.mcp.ToolError
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.UUID
 
 /**
@@ -16,7 +17,8 @@ import java.util.UUID
  * (docs/developers/asset-files.md). Coordinates are the asset's own: blocks from the min corner of its bounds, exact
  * positions (entities, points) from the bottom centre of its [Content.origin] block. Lists are written in one order
  * whatever order the world holds things in, with no times nor UUIDs (entities are numbered), so the same asset always
- * gives the same bytes. Plain values, no world: [AssetFiles] reads one from a world and builds one into a world.
+ * gives the same bytes. Plain values, no world: [AssetFiles] reads one from a world and builds one into a world. Files are
+ * read within [Limits], and what they hold is checked before anything is built from it.
  */
 class AssetFile(val asset: Content, val embedded: Map<String, Content>, val dataVersion: Int) {
 
@@ -82,12 +84,30 @@ class AssetFile(val asset: Content, val embedded: Map<String, Content>, val data
         val parent: String? get() = id.substringBeforeLast('/', "").ifEmpty { null }
     }
 
-    fun bytes(): ByteArray = Nbt.gzip(LinkedHashMap<String, Any>().apply {
-        put("Version", VERSION)
-        put("DataVersion", dataVersion)
-        put("Asset", encode(asset))
-        if (embedded.isNotEmpty()) put("Embedded", embedded.mapValues { encode(it.value) })
-    })
+    /**
+     * What a file may weigh: [fileBytes] gzipped, [dataBytes] of NBT once unpacked, and [blocks] in the bounds of each
+     * asset it holds (config.yml `limits`).
+     */
+    class Limits(val fileBytes: Long, val dataBytes: Long, val blocks: Long) {
+        companion object {
+            val NONE = Limits(Long.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE)
+        }
+    }
+
+    /** The file's bytes; refused over [limits] (a file too big to be read back). */
+    fun bytes(limits: Limits = Limits.NONE): ByteArray {
+        val root = LinkedHashMap<String, Any>().apply {
+            put("Version", VERSION)
+            put("DataVersion", dataVersion)
+            put("Asset", encode(asset))
+            if (embedded.isNotEmpty()) put("Embedded", embedded.mapValues { encode(it.value) })
+        }
+        val data = Nbt.bytes(root).size.toLong()
+        if (data > limits.dataBytes) throw ToolError("It would hold ${mb(data)} of NBT once unpacked, more than limits.max-asset-data-mb (${mb(limits.dataBytes)}): split the asset")
+        return Nbt.gzip(root).also {
+            if (it.size > limits.fileBytes) throw ToolError("It would weigh ${mb(it.size.toLong())}, more than limits.max-asset-file-mb (${mb(limits.fileBytes)}): split the asset")
+        }
+    }
 
     companion object {
         const val VERSION = 1
@@ -100,14 +120,40 @@ class AssetFile(val asset: Content, val embedded: Map<String, Content>, val data
 
         private val gson = GsonBuilder().disableHtmlEscaping().create()
 
-        fun read(bytes: ByteArray): AssetFile {
-            val root = runCatching { Nbt.read(bytes) }.getOrElse { throw ToolError("Not an asset file (${it.message})") }
+        /** The file [file], refused over [limits] before it is read. */
+        fun read(file: File, limits: Limits): AssetFile {
+            val size = file.length()
+            if (size > limits.fileBytes) throw ToolError("${file.name} weighs ${mb(size)}, more than limits.max-asset-file-mb (${mb(limits.fileBytes)})")
+            return read(file.readBytes(), limits)
+        }
+
+        /**
+         * A file's bytes, read within [limits] and checked: what it holds stays near its assets' bounds, names what it
+         * has (palette entries, entities, nested copies) and is named as worlds name things. Anything else is a [ToolError].
+         */
+        fun read(bytes: ByteArray, limits: Limits = Limits.NONE): AssetFile {
+            if (bytes.size > limits.fileBytes) throw ToolError("The file weighs ${mb(bytes.size.toLong())}, more than limits.max-asset-file-mb (${mb(limits.fileBytes)})")
+            val root = try {
+                Nbt.read(bytes, limits.dataBytes)
+            } catch (e: Exception) {
+                throw ToolError("Not an asset file (${e.message})" + if (limits.dataBytes != Long.MAX_VALUE) " (limits.max-asset-data-mb: ${mb(limits.dataBytes)})" else "")
+            }
             val version = root["Version"] as? Int ?: throw ToolError("Not an asset file: no Version")
             if (version > VERSION) throw ToolError("This asset file is of version $version, newer than this Foreman reads ($VERSION): update Foreman")
-            @Suppress("UNCHECKED_CAST")
-            val embedded = (root["Embedded"] as? Map<String, Any>).orEmpty().mapValues { (id, v) -> decode(v.map(id)) }
-            return AssetFile(decode(root["Asset"].map("Asset")), embedded, root["DataVersion"] as? Int ?: 0)
+            return try {
+                @Suppress("UNCHECKED_CAST")
+                val embedded = (root["Embedded"] as? Map<String, Any>).orEmpty().mapValues { (id, v) ->
+                    decode(v.map(id), limits).also { if (it.id != id || !ID.matches(id)) throw ToolError("Asset file: the embedded asset $id says it is ${it.id}") }
+                }
+                AssetFile(decode(root["Asset"].map("Asset"), limits), embedded, root["DataVersion"] as? Int ?: 0)
+            } catch (e: ToolError) {
+                throw e
+            } catch (e: Exception) {
+                throw ToolError("Asset file: unreadable (${e.javaClass.simpleName}: ${e.message})")
+            }
         }
+
+        private fun mb(bytes: Long) = if (bytes < 1048576) "%.1f KB".format(bytes / 1024.0) else "%.1f MB".format(bytes / 1048576.0)
 
         private fun encode(c: Content): Map<String, Any> = LinkedHashMap<String, Any>().apply {
             put("Id", c.id)
@@ -184,13 +230,18 @@ class AssetFile(val asset: Content, val embedded: Map<String, Content>, val data
             })
         }
 
-        private fun decode(m: Map<String, Any>): Content {
+        private fun decode(m: Map<String, Any>, limits: Limits): Content {
+            val id = m.str("Id")
             val size = m.vec("Size")
-            val blocks = unvarints(m["Blocks"] as? ByteArray ?: throw ToolError("Asset file: no Blocks"), size.x() * size.y() * size.z())
+            if (size.x() <= 0 || size.y() <= 0 || size.z() <= 0) throw ToolError("Asset file: $id has a size of ${Box.fmt(size)}")
+            val volume = size.x().toLong() * size.y() * size.z()
+            if (volume > limits.blocks) throw ToolError("Asset file: $id is ${size.x()}x${size.y()}x${size.z()}, $volume blocks, more than limits.max-edit-blocks (${limits.blocks})")
+            val palette = m.strings("Palette")
+            val blocks = unvarints(m["Blocks"] as? ByteArray ?: throw ToolError("Asset file: no Blocks"), volume.toInt(), palette.size)
             return Content(
-                m.str("Id"), m.str("Name"), m.str("Note", ""), m.strings("Tags"), m["Kind"] as? String, m.str("Theme", ""), m.json("Data"),
+                id, m.str("Name"), m.str("Note", ""), m.strings("Tags"), m["Kind"] as? String, m.str("Theme", ""), m.json("Data"),
                 size, m.vec("Origin"), m["Source"].map("Source").str("World"), m["Source"].map("Source").vec("Min"),
-                m.list("Parts").map(::boxOf), m.strings("Palette"), blocks,
+                m.list("Parts").map(::boxOf), palette, blocks,
                 m.list("BlockEntities").map { e -> e.map("BlockEntities").let { BlockEntity(it.vec("Pos"), it["Nbt"].map("Nbt")) } },
                 m.list("BlockData").map { e -> e.map("BlockData").let { BlockDataEntry(it.str("Namespace"), it.vec("Pos"), it["Nbt"].map("Nbt")) } },
                 m.list("Entities").map { e ->
@@ -220,10 +271,110 @@ class AssetFile(val asset: Content, val embedded: Map<String, Content>, val data
                     val pairs = (o["Entities"] as? IntArray)?.toList()?.chunked(2)?.filter { it.size == 2 }?.map { it[0] to it[1] }.orEmpty()
                     Copy(
                         o.str("Id"), o.str("Asset"), o.vec("Origin"), o["Rotate"] as? Int ?: 0, o.flag("Mirror"), o.flag("Air"), o.flag("Edited"),
-                        boxOf(o["Box"]!!), o.list("Parts").map(::boxOf), pairs, o["Written"] as? ByteArray,
+                        boxOf(o["Box"] ?: throw ToolError("Asset file: a copy has no Box")), o.list("Parts").map(::boxOf), pairs, o["Written"] as? ByteArray,
                     )
                 },
-            )
+            ).also(::check)
+        }
+
+        /** Room left around an asset's bounds for what may stand or show outside its blocks: entities, points, areas, copies. */
+        private const val MARGIN = Library.REACH
+        /** An asset id: `area:<world>/<area>`. */
+        private val ID = Regex("""area:[^\s\p{Cntrl}/]+/[^\s\p{Cntrl}]+""")
+        /** An area's name, or the rest of one after its owner's (empty, or `/kitchen`). */
+        private val NAME = Regex("""[^\s\p{Cntrl}]{0,256}""")
+        /** A nested copy's id in a file: `<asset name>-<n>`, under its parent's. */
+        private val COPY = Regex("""[a-z0-9_-]+-[1-9][0-9]{0,8}(/[a-z0-9_-]+-[1-9][0-9]{0,8}){0,31}""")
+        /** A schematic of the library, or a clipboard. */
+        private val SCHEMATIC = Regex("""[a-z0-9_]+(/[a-z0-9_]+)*""")
+        /** Free text that stays on one line: a block state, a point's type, a furniture type. */
+        private val WORD = Regex("""[^\s\p{Cntrl}]{1,1024}""")
+
+        /**
+         * Refuses [c] unless what it holds is where an asset of its size may hold it and names what it has: blocks of its
+         * palette (checked as they are read), block entities and block data in its bounds, entities, furniture, points,
+         * areas and nested copies near them ([MARGIN]), furniture and copies naming entities it has, owners and parents
+         * among its copies, names as worlds have them.
+         */
+        private fun check(c: Content) {
+            fun fail(what: String): Nothing = throw ToolError("Asset file: ${c.id}: $what")
+            val bounds = c.bounds
+            val near = bounds.grow(MARGIN, MARGIN, MARGIN)
+            fun near(x: Double, y: Double, z: Double, what: String) {
+                // Exact positions are from the bottom centre of the origin block.
+                val ax = c.origin.x() + 0.5 + x
+                val ay = c.origin.y() + y
+                val az = c.origin.z() + 0.5 + z
+                if (!(ax >= near.min.x() && ax <= near.max.x() + 1.0 && ay >= near.min.y() && ay <= near.max.y() + 1.0 && az >= near.min.z() && az <= near.max.z() + 1.0)) {
+                    fail("$what at [$x, $y, $z] from its origin stands outside it")
+                }
+            }
+            fun inside(b: Box, room: Box, what: String) {
+                if (!room.containsBox(b)) fail("$what ${b.describe()} lies outside it (${room.describe()})")
+            }
+            fun name(n: String, what: String, empty: Boolean = false) {
+                if (!NAME.matches(n) || (!empty && n.isEmpty())) fail("$what '${n.take(80)}' is not a name")
+            }
+
+            if (!ID.matches(c.id)) fail("its id is not area:<world>/<area>")
+            name(c.name, "its name")
+            c.tags.forEach { if (!Area.isTag(it)) fail("tag '${it.take(80)}' is not a tag") }
+            c.kind?.let { name(it, "its kind") }
+            if (c.parts.isEmpty()) fail("it has no parts")
+            c.parts.forEach { inside(it, bounds, "a part") }
+            val far = maxOf(c.size.x(), c.size.y(), c.size.z()) + MARGIN
+            if (!bounds.grow(far, far, far).contains(c.origin.x(), c.origin.y(), c.origin.z())) fail("its origin ${Box.fmt(c.origin)} is far from it")
+            c.palette.forEach { if (!WORD.matches(it)) fail("palette entry '${it.take(80)}' is not a block state") }
+            c.blockEntities.forEach { if (!bounds.contains(it.pos.x(), it.pos.y(), it.pos.z())) fail("a block entity at ${Box.fmt(it.pos)} lies outside it") }
+            c.blockData.forEach {
+                if (!bounds.contains(it.pos.x(), it.pos.y(), it.pos.z())) fail("block data at ${Box.fmt(it.pos)} lies outside it")
+                if (!WORD.matches(it.namespace)) fail("block data namespace '${it.namespace.take(80)}' is not a name")
+            }
+
+            val copies = c.copies.map { it.id }
+            if (copies.size != copies.toSet().size) fail("two nested copies have one id")
+            fun owner(o: String?, what: String) {
+                if (o != null && o != SELF && o !in copies) fail("$what belongs to ${o.take(80)}, no nested copy of it")
+            }
+            c.entities.forEachIndexed { n, e ->
+                if (!(e.yaw.isFinite() && e.pitch.isFinite())) fail("entity $n has no rotation")
+                near(e.x, e.y, e.z, "entity $n")
+                e.copy?.let { if (it !in copies) fail("entity $n belongs to ${it.take(80)}, no nested copy of it") }
+            }
+            c.furniture.forEach { f ->
+                if (!WORD.matches(f.type)) fail("furniture type '${f.type.take(80)}' is not a name")
+                if (!near.contains(f.root.x(), f.root.y(), f.root.z())) fail("furniture ${f.type} at ${Box.fmt(f.root)} lies outside it")
+                f.entity?.let { if (it !in c.entities.indices) fail("furniture ${f.type} names entity $it of ${c.entities.size}") }
+            }
+            c.points.forEach { (o, p) ->
+                owner(o, "a point")
+                near(p.x, p.y, p.z, "point ${p.type}")
+                if (p.yaw?.isFinite() == false || p.pitch?.isFinite() == false) fail("point ${p.type} has no rotation")
+                if (!WORD.matches(p.type)) fail("a point's type '${p.type.take(80)}' is not a name")
+                name(p.kind, "point ${p.type}'s kind", empty = true)
+                name(p.build, "point ${p.type}'s build", empty = true)
+                name(p.room, "point ${p.type}'s room", empty = true)
+            }
+            c.areas.forEach { (o, a) ->
+                owner(o, "area ${a.name}")
+                name(a.name, "an area", empty = o != null)
+                if (a.boxes.isEmpty()) fail("area ${a.name} has no boxes")
+                a.boxes.forEach { inside(it, near, "area ${a.name}") }
+                a.tags.forEach { if (!Area.isTag(it)) fail("area ${a.name}'s tag '${it.take(80)}' is not a tag") }
+            }
+            c.copies.forEach { s ->
+                s.parent?.let { if (it !in copies) fail("nested copy ${s.id} is under ${it}, which it doesn't have") }
+                if (!COPY.matches(s.id)) fail("nested copy '${s.id.take(80)}' has no copy id")
+                if (!(ID.matches(s.asset) || SCHEMATIC.matches(s.asset))) fail("nested copy ${s.id} copies '${s.asset.take(80)}', no asset")
+                if (s.rotate !in setOf(0, 90, 180, 270)) fail("nested copy ${s.id} is turned ${s.rotate}°")
+                inside(s.box, near, "nested copy ${s.id}")
+                s.parts.forEach { inside(it, near, "a part of nested copy ${s.id}") }
+                if (!near.contains(s.origin.x(), s.origin.y(), s.origin.z())) fail("nested copy ${s.id}'s origin ${Box.fmt(s.origin)} lies outside it")
+                s.written?.let { if (it.size.toLong() > (s.box.volume + 7) / 8) fail("nested copy ${s.id} wrote more blocks than its box has") }
+                s.entities.forEach { (theirs, here) ->
+                    if (theirs < -1 || here !in c.entities.indices) fail("nested copy ${s.id} names entity $here of ${c.entities.size}")
+                }
+            }
         }
 
         /** [o] as JSON, its keys sorted at every depth. */
@@ -259,7 +410,9 @@ class AssetFile(val asset: Content, val embedded: Map<String, Content>, val data
             return out.toByteArray()
         }
 
-        private fun unvarints(bytes: ByteArray, count: Int): IntArray {
+        /** [count] varints of [bytes], each at most [max] (a palette's size): fewer, more or greater ones are an error. */
+        private fun unvarints(bytes: ByteArray, count: Int, max: Int): IntArray {
+            if (bytes.size < count) throw ToolError("Asset file: Blocks holds ${bytes.size} bytes for $count blocks")
             val out = IntArray(count)
             var i = 0
             var at = 0
@@ -268,13 +421,16 @@ class AssetFile(val asset: Content, val embedded: Map<String, Content>, val data
                 var shift = 0
                 while (true) {
                     if (at >= bytes.size) throw ToolError("Asset file: Blocks ends after $i of $count blocks")
+                    if (shift > 28) throw ToolError("Asset file: block $i is not a varint")
                     val b = bytes[at++].toInt()
                     value = value or (b and 0x7F shl shift)
                     if (b and 0x80 == 0) break
                     shift += 7
                 }
+                if (value < 0 || value > max) throw ToolError("Asset file: block $i is entry $value of a palette of $max")
                 out[i++] = value
             }
+            if (at != bytes.size) throw ToolError("Asset file: Blocks has ${bytes.size - at} bytes past its $count blocks")
             return out
         }
 

@@ -60,15 +60,16 @@ object AssetFiles {
     // ---- Export ------------------------------------------------------------------------------------------------------
 
     /**
-     * Reads [area] and the asset areas its nested copies copy (theirs too, each once) into a file. Off the main thread:
-     * it loads their chunks.
+     * Reads [area] and the asset areas its nested copies copy (theirs too, each once) into a file, each at most [maxBlocks]
+     * big. Off the main thread: it loads their chunks.
      */
-    fun export(plugin: Foreman, area: Area): Export {
+    fun export(plugin: Foreman, area: Area, maxBlocks: Long): Export {
         val done = LinkedHashMap<String, Exported>()
         val missing = LinkedHashMap<String, String>()
         fun visit(a: Area, path: Set<String>): Exported {
             val id = AreaAssets.id(a)
             done[id]?.let { return it }
+            a.bounds.requireVolume(maxBlocks, "export_asset ($id)")
             val copy = read(a)
             for (asset in copy.instances.map { it.asset }.distinct()) {
                 if (asset in done || asset in missing) continue
@@ -357,7 +358,7 @@ object AssetFiles {
             val here = if (AreaAssets.isId(id)) runCatching { AreaAssets.get(worlds, id) }.getOrNull() else null
             when {
                 here != null -> {
-                    val ours = export(plugin, here)
+                    val ours = export(plugin, here, Long.MAX_VALUE)
                     val differs = embedded != null && !ours.file.asset.body().contentEquals(embedded.body())
                     resolved[id] = Resolved(id, ours.entities)
                     fates += Fate(id, "linked to this server's" + if (differs) " (its content differs from the file's)" else if (embedded == null) "" else " (same content)")
@@ -377,6 +378,11 @@ object AssetFiles {
             }
         }
         main.copies.map { it.asset }.distinct().forEach { resolve(it, emptySet()) }
+        val volume = footprint.volume + toImport.sumOf { it.bounds.volume }
+        if (volume > plugin.limits.maxEditBlocks) throw ToolError(
+            "import_asset is limited to ${plugin.limits.maxEditBlocks} blocks (limits.max-edit-blocks): with the ${toImport.size} assets it embeds that " +
+                "this server lacks, built beside it, it would build $volume",
+        )
 
         // Where those go: east of it, in a row, each where nothing stands.
         val spots = ArrayList<Triple<AssetFile.Content, BlockVector3, String>>()
