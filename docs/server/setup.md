@@ -70,6 +70,10 @@ limits:
   max-read-blocks: 20000
   max-render-blocks: 800000
 
+# Blocks whose exact states resource packs draw as custom blocks: rotated and mirrored pastes keep their states
+# (see Assets, "Custom-block carriers"). [] turns them all.
+carrier-blocks: [tripwire, note_block, brown_mushroom_block, red_mushroom_block, mushroom_stem, chorus_plant]
+
 # Assets for the textured renders (look, model previews) and the models to spawn (list_models, /foreman model). The
 # client jar is downloaded from Mojang (in the background, when the world tools start) into cache/ unless client-jar is
 # set; packs are the server's resource packs (zips or folders), later ones winning.

@@ -97,7 +97,8 @@ class Placement(val origin: BlockVector3, val rotate: Int, val position: BlockVe
         val translation = Vector3f(-t.translation.x, t.translation.y, t.translation.z)
         if (display is BlockDisplay) {
             translation.add(left.transform(right.transform(Vector3f(-1f, 0f, 0f)).mul(t.scale)))
-            display.block = display.block.clone().also { it.mirror(Mirror.FRONT_BACK) }
+            // A custom-block carrier shows its exact state.
+            if (!Carriers.keeps(display.block.getAsString(false))) display.block = display.block.clone().also { it.mirror(Mirror.FRONT_BACK) }
         }
         display.transformation = Transformation(translation, left, Vector3f(t.scale), right)
     }

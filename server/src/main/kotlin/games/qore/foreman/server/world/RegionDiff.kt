@@ -1,7 +1,6 @@
 package games.qore.foreman.server.world
 
 import com.sk89q.worldedit.bukkit.BukkitAdapter
-import com.sk89q.worldedit.extent.transform.BlockTransformExtent
 import games.qore.foreman.server.Foreman
 import org.bukkit.World
 import org.bukkit.block.BlockFace
@@ -100,10 +99,10 @@ class RegionDiff(
         }
     }
 
-    /** [data] flipped and turned as WorldEdit flips and turns a clipboard's blocks. */
+    /** [data] flipped and turned as a paste flips and turns a clipboard's blocks (custom-block carriers kept: [Carriers]). */
     private fun turn(data: BlockData): String =
         if (!placement.turns) data.getAsString(false)
-        else BukkitAdapter.adapt(BlockTransformExtent.transform(BukkitAdapter.adapt(data), placement.transform)).getAsString(false)
+        else BukkitAdapter.adapt(Carriers.turn(BukkitAdapter.adapt(data), placement.transform)).getAsString(false)
 
     // ---- Block data ---------------------------------------------------------------------------------------------------
 

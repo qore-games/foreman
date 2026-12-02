@@ -7,6 +7,12 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
 
 ### Fixes (plugin)
 
+- Rotated and mirrored pastes turned the states of the blocks resource packs draw custom blocks on (a tripwire's sides,
+  a mushroom block's or a chorus plant's faces), which made one custom block another. Custom-block carrier states are
+  now kept as they are through every turned or mirrored paste (`paste_asset`, `scatter_assets`, clipboard pastes,
+  `transform_region`, `move_asset`, `rotate_instance`, syncs) and by a mirrored block display; everything else still
+  turns, and `diff_regions` expects the same. The list is `carrier-blocks` in `config.yml` (default `tripwire`,
+  `note_block`, the mushroom blocks and `chorus_plant`).
 - Agents sharing a token or one MCP connection (an MCP proxy serving several agents, an agent and its subagents) shared
   one undo history: one agent's `undo` took back another's last change. Every change now has an id (`#41`), which the
   call that made it ends with (`undo_changes` in an answer asked as JSON) and `history` lists: `undo {changes: [41]}`

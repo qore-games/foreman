@@ -27,6 +27,7 @@ import games.qore.foreman.server.mcp.ToolResult
 import games.qore.foreman.server.mcp.schema
 import games.qore.foreman.server.world.Blocks
 import games.qore.foreman.server.world.Box
+import games.qore.foreman.server.world.Carriers
 import games.qore.foreman.server.world.ChunkBlockData
 import games.qore.foreman.server.world.EditScope
 import games.qore.foreman.server.world.Edits
@@ -578,6 +579,7 @@ object EditTools {
             Operations.complete(
                 holder.createPaste(session).to(destination).ignoreAirBlocks(ignoreAir).copyEntities(false).copyBiomes(false).build()
             )
+            Carriers.keep(session, holder, destination)
             session.flushQueue()
             blockData = ChunkBlockData.copy(data, placement, world, change, from = if (move) world else null)
             Bukkit.getPluginManager().callEvent(placement.event(if (move) RegionCopyEvent.Kind.MOVE else RegionCopyEvent.Kind.PASTE, world, box, world, emptyMap()))

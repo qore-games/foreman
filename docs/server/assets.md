@@ -290,6 +290,18 @@ furniture whose footprint isn't symmetric may take other cells. The instance rec
 and nesting compose it. Plugins following [`RegionCopyEvent`](../developers/asset-library.md) with its helpers get the
 mirror for free.
 
+### Custom-block carriers
+
+Resource packs draw custom blocks on the exact states of a few vanilla blocks: a tripwire's four sides and its
+`attached`, `disarmed` and `powered` flags, a mushroom block's or a chorus plant's six faces, a note block's instrument
+and note. Turning such a state with the build (east becoming south) makes it another custom block, so every rotated or
+mirrored paste keeps their states exactly as they are: `paste_asset`, `scatter_assets`, clipboard pastes,
+`transform_region`, `move_asset`, `rotate_instance` and syncs. Everything else turns (stairs, doors, fences, rails…),
+and `diff_regions` expects the same. The blocks kept are `carrier-blocks` in `config.yml` (default `tripwire`,
+`note_block`, `brown_mushroom_block`, `red_mushroom_block`, `mushroom_stem`, `chorus_plant`; `[]` turns them all): a
+server whose pack uses others adds them, one whose builds use plain mushroom blocks or chorus plants as such takes
+them out.
+
 ### Points and areas in assets
 
 Pasting an asset area also makes, in the target world, the [points](world-context.md) and the areas lying inside the

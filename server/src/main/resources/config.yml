@@ -61,6 +61,12 @@ limits:
   max-read-blocks: 20000
   max-render-blocks: 800000
 
+# Custom-block carriers: blocks whose exact states resource packs draw as blocks of their own (a tripwire's four sides
+# and flags, a mushroom block's faces). A rotated or mirrored paste (assets, copies, moves, syncs, transform_region)
+# keeps their states as they are instead of turning them with the build, which would make one custom block another.
+# Block ids; [] turns them all.
+carrier-blocks: [tripwire, note_block, brown_mushroom_block, red_mushroom_block, mushroom_stem, chorus_plant]
+
 # Areas a player locked (lock_area, /foreman lock): other players' Foreman edits inside them are refused.
 locks:
   # Their own block placing and breaking there too, and their changes to displays, furniture hitboxes, item frames and

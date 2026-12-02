@@ -329,6 +329,7 @@ object AreaAssets {
         val paste = holder.createPaste(scope.session).to(position).ignoreAirBlocks(ignoreAir).copyEntities(false).copyBiomes(false)
         val mask = mask(copy.parts, kept.map(placement.inverse()::box))?.also { paste.maskSource(it) }
         Operations.complete(paste.build())
+        Carriers.keep(scope.session, holder, position, mask)
         // The blocks (furniture cells included) are in the world before the entities that claim them.
         scope.flush()
         val blockData = ChunkBlockData.copy(copy.blockData.filter { !isKept(placement.block(it.x, it.y, it.z)) }, placement, world, scope.change)

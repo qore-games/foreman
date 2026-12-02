@@ -188,6 +188,7 @@ object Library {
         val paste = holder.createPaste(session).to(placement.position).ignoreAirBlocks(false).copyEntities(false).copyBiomes(false)
         val mask = AreaAssets.mask(parts, emptyList())?.also { paste.maskSource(it) }
         Operations.complete(paste.build())
+        Carriers.keep(session, holder, placement.position, mask)
         scope.flush()
 
         val blockData = ChunkBlockData.copy(data, placement, world, scope.change, from = world, clear = toParts)

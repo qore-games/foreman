@@ -23,6 +23,7 @@ import games.qore.foreman.server.mcp.ToolResult
 import games.qore.foreman.server.mcp.schema
 import games.qore.foreman.server.world.Blocks
 import games.qore.foreman.server.world.Camera
+import games.qore.foreman.server.world.Carriers
 import games.qore.foreman.server.world.Renderer
 import games.qore.foreman.server.world.TallTrees
 import games.qore.foreman.server.world.Box
@@ -477,6 +478,7 @@ object AssetTools {
         val holder = ClipboardHolder(clipboard)
         holder.transform = placement.transform
         Operations.complete(holder.createPaste(scope.session).to(position).ignoreAirBlocks(ignoreAir).copyEntities(true).copyBiomes(false).build())
+        Carriers.keep(scope.session, holder, position)
         scope.flush()
         val roots = Furniture.inBox(world, result).filter { it.handle != null }.associateBy { it.entity }
         // Parts plugins spawn again on load (hitboxes, seats) aren't the paste's.
@@ -605,6 +607,7 @@ object AssetTools {
                 val holder = ClipboardHolder(clipboard)
                 holder.transform = AffineTransform().rotateY(-rotate.toDouble())
                 Operations.complete(holder.createPaste(session).to(position).ignoreAirBlocks(true).copyEntities(true).copyBiomes(false).build())
+                Carriers.keep(session, holder, position)
             }
         }
         val box = plan.map { (item, p, rotate) -> item.clipboard?.let { footprint(it, rotate, p) } ?: Box(p.subtract(4, 0, 4), p.add(4, 17, 4)) }.reduce { a, b -> a.union(b) }
