@@ -15,12 +15,14 @@ import games.qore.foreman.client.library.PlacementTool
 import games.qore.foreman.client.library.Renders
 import games.qore.foreman.client.link.Bridge
 import games.qore.foreman.client.util.Chat
+import games.qore.foreman.client.ui.kit.ScrollArea
 import games.qore.foreman.client.ui.kit.Style
 import games.qore.foreman.client.ui.kit.Theme
 import games.qore.foreman.client.ui.kit.Ui
 import games.qore.foreman.client.ui.kit.grid
 import games.qore.foreman.client.util.GuiTexture
 import net.minecraft.client.input.KeyEvent
+import net.minecraft.network.chat.Component
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -39,6 +41,8 @@ object LibraryPanel {
     private var dragView = 0
     /** How far a drag goes for one view. */
     private var dragStep = 20.0
+    /** Whether the asset's description shows whole (Show more) rather than its first lines. */
+    private var descriptionOpen = false
 
     private fun openedAsset() = opened?.let { id -> Library.assets.firstOrNull { it.id == id } }
 
@@ -124,6 +128,11 @@ object LibraryPanel {
     private const val EMPTY = "No asset yet. Builders make them in the world: select a build and press New asset above, " +
         "or draw a Foreman area around it (`/foreman mark <name>`) and tag it: `/foreman tag <name> asset`. Schematics saved " +
         "with `/foreman asset save` show here too."
+
+    /** A description's lines shown before Show more, its most shown at once after, and its toggle's height. */
+    private const val SHORT_LINES = 3
+    private const val MAX_LINES = 12
+    private const val TOGGLE = 14
 
     /** The tags of [all] as chips, the most used first, a click filters by it; returns their height. */
     private fun tagChips(ui: Ui, x: Int, y: Int, w: Int, all: List<LibraryAsset>): Int {
@@ -211,6 +220,7 @@ object LibraryPanel {
         opened = id
         view = 0
         dragFrom = null
+        descriptionOpen = false
     }
 
     private fun back() {
@@ -266,7 +276,11 @@ object LibraryPanel {
             }
             ry += 16
         }
-        if (asset.description.isNotEmpty()) ry += ui.paragraph(asset.description, rx, ry + 4, rw, Theme.TEXT) + 8
+        if (asset.description.isNotEmpty()) {
+            // what the buttons under it and the first row of Used in take
+            val below = 6 + 24 + (if (asset.isArea && asset.world != null) 26 else 0) + 32
+            ry += description(ui, asset, rx, ry + 4, rw, top + side - ry - 8 - below) + 8
+        }
         ry += 6
         ui.button(rx, ry, 90, 18, "Place", Style.PRIMARY, tooltip = "Its box follows where you look: scroll or R turns it, right click pins it, Enter pastes it") {
             PlacementTool.start(asset)
@@ -287,6 +301,27 @@ object LibraryPanel {
             ry += 26
         }
         usedIn(ui, asset, rx, ry, rw, top + side, close)
+    }
+
+    /**
+     * [asset]'s description: its first lines and Show more, or all of it and Show less, scrolling within [room] (its
+     * toggle included) so the buttons under it stay in reach whatever its length; returns its height.
+     */
+    private fun description(ui: Ui, asset: LibraryAsset, x: Int, y: Int, w: Int, room: Int): Int {
+        val text = asset.description
+        // the scrollbar's width kept free either way, so the lines don't move when it opens
+        val tw = w - ScrollArea.GUTTER - 2
+        val lines = ui.font.split(Component.literal(text), tw).size
+        val short = ((room - TOGGLE) / 10).coerceIn(1, SHORT_LINES)
+        if (lines <= short + 1) return ui.paragraph(text, x, y, tw, Theme.TEXT)
+        val h = if (descriptionOpen) {
+            val h = min(lines * 10, (room - TOGGLE).coerceIn(short * 10, MAX_LINES * 10))
+            ui.scroll("description:${asset.id}", x, y, w, h) { top -> ui.paragraph(text, x, top, tw, Theme.TEXT) }
+            h
+        } else ui.paragraph(text, x, y, tw, Theme.TEXT, maxLines = short)
+        val label = if (descriptionOpen) "Show less ▴" else "Show more ▾"
+        ui.button(x - 3, y + h + 2, ui.font.width(label) + 8, 12, label, Style.GHOST) { descriptionOpen = !descriptionOpen }
+        return h + TOGGLE
     }
 
     /** Where [asset] was pasted (`list_instances`): each copy's world and corner, to open its panel or go there. */

@@ -31,6 +31,12 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
   each node's `transformation`, `empty` drawing nothing; other properties (time, the holder, damage…) show their default
   case as before.
 
+### Fixes (mod)
+
+- A long asset description on the Library page pushed its buttons (Place, Edit in world, Go there…) and Used in off
+  the screen. It now shows its first lines and **Show more**, which opens all of it in a scroll area of its own,
+  bounded by the room left above the buttons; **Show less** closes it.
+
 ### Test players (plugin)
 
 - A test player has a setup put on them at every join and respawn: a game mode, flight, `safe` (no damage nor hunger,

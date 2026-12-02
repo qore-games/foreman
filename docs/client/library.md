@@ -107,9 +107,9 @@ the tag chips above the cards keep only the assets with those tags. Pictures are
 few at a time, and kept until you leave the server; **Refresh** lists the assets again and renders them anew.
 
 Click a card to open the asset: drag its picture left or right (or press ++left++ / ++right++) to turn it around
-through eight views, read its size, contents and tags, and where it was pasted (**Used in**). **Refresh** there
-renders it again after a change; **Edit in world** turns the asset tool on with it selected, **Go there** takes you to
-it; ++esc++ goes back to the list.
+through eight views, read its size, contents, tags and description (its first lines: **Show more** shows all of it,
+scrolling when it is long), and where it was pasted (**Used in**). **Refresh** there renders it again after a change;
+**Edit in world** turns the asset tool on with it selected, **Go there** takes you to it; ++esc++ goes back to the list.
 
 ## Placing
 

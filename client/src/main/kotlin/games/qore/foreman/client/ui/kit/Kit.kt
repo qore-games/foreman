@@ -99,9 +99,9 @@ class Ui(
         g.pose().popMatrix()
     }
 
-    /** Wrapped text, its `code` spans in [code] when given; returns its height. */
-    fun paragraph(text: String, x: Int, y: Int, w: Int, color: Int = Theme.MUTED, code: Int? = null): Int {
-        val lines = font.split(if (code == null) Component.literal(text) else withCode(text, code), w)
+    /** Wrapped text, its `code` spans in [code] when given, its first [maxLines] lines at most; returns its height. */
+    fun paragraph(text: String, x: Int, y: Int, w: Int, color: Int = Theme.MUTED, code: Int? = null, maxLines: Int = Int.MAX_VALUE): Int {
+        val lines = font.split(if (code == null) Component.literal(text) else withCode(text, code), w).take(maxLines)
         lines.forEachIndexed { i, l -> g.text(font, l, x, y + i * 10, color, false) }
         return lines.size * 10
     }
