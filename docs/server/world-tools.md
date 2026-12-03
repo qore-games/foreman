@@ -102,7 +102,8 @@ was last, another agent's too. Two ways keep them apart:
   alone, refused while a later change overlaps it. Nothing to set up.
 - **`actor`.** Every tool that changes the world takes `actor`, the agent's name (`roof-builder`, the same on every
   call): its changes go into a history of its own, `console/roof-builder` (`Alex/roof-builder` with a player's token),
-  that `undo {actor}` and `history {actor}` read, as a player's. Another agent's later change over its work stops its
+  that `undo {actor}`, `history {actor}` and `get_context {actor}` read, as a player's (other tools ignore it, and a
+  tool's own `actor` argument is its own). Another agent's later change over its work stops its
   plain undo, as another player's would.
 
 Each MCP session of the server's token (from `initialize` to its end) also has a history of its own, named after its

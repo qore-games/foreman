@@ -23,13 +23,21 @@ class Tool(
     val modifies: Boolean = false,
     /** Who publishes it: Foreman, or the plugin that registered it through the tool API. */
     val provider: String = "Foreman",
+    /** Its schema declares the agent's `actor` itself ([Call.SCHEMA]): undo and history, which read the agent's history. */
+    actor: Boolean = false,
     val handler: (Args) -> ToolResult,
 ) {
     /** A Foreman tool: built-in tools are named by [ForemanTool], which the client knows too. */
     constructor(
-        tool: ForemanTool, description: String, schema: JsonObject, modifies: Boolean = false, provider: String = "Foreman",
+        tool: ForemanTool, description: String, schema: JsonObject, modifies: Boolean = false, provider: String = "Foreman", actor: Boolean = false,
         handler: (Args) -> ToolResult,
-    ) : this(tool.id, description, schema, modifies, provider, handler)
+    ) : this(tool.id, description, schema, modifies, provider, actor, handler)
+
+    /**
+     * Whether its calls' `actor` argument is the agent's name ([Call.actor]): where the dispatcher adds it (tools that
+     * change the world, unless they have an `actor` of their own) and where the tool declares it.
+     */
+    val takesActor: Boolean = actor || modifies && schema.getAsJsonObject("properties")?.has("actor") != true
 }
 
 /**

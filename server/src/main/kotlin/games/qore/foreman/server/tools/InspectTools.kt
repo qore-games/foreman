@@ -7,6 +7,7 @@ import com.sk89q.worldedit.math.BlockVector3
 import games.qore.foreman.api.ForemanTool
 import games.qore.foreman.server.Foreman
 import games.qore.foreman.server.mcp.Args
+import games.qore.foreman.server.mcp.Call
 import games.qore.foreman.server.mcp.Caller
 import games.qore.foreman.server.mcp.SchemaBuilder
 import games.qore.foreman.server.mcp.Tool
@@ -41,7 +42,8 @@ object InspectTools {
                 "the building profile of their worlds (theme and rules to follow there) and the zones they stand in, named " +
                 "areas, style guides, asset and furniture counts, limits and your recent changes. When the user says " +
                 "\"here\", \"this house\" or \"where I look\", resolve it with this.",
-            schema {},
+            schema { prop("actor", Call.SCHEMA.deepCopy(), "Your agent name, as you give it to your edits: your recent changes are your own history's", required = false) },
+            actor = true,
         ) { args -> context(plugin, args.caller ?: Caller.CONSOLE) },
 
         Tool(

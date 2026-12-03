@@ -18,7 +18,8 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
   call that made it ends with (`undo_changes` in an answer asked as JSON) and `history` lists: `undo {changes: [41]}`
   (`/foreman undo #41`) takes back that change alone, refused while a later change, anyone's, overlaps it. Tools that
   change the world take `actor`, the agent's name: its changes go into a history of its own (`console/roof-builder`)
-  that plain `undo` and `history` read with the same `actor`, and another actor's later change over them stops its
+  that plain `undo`, `history` and `get_context` read with the same `actor` (read nowhere else: a plugin tool's own
+  `actor` argument stays its own), and another actor's later change over them stops its
   undo as another player's does. Each MCP session of the server's token has its own history too, named after its client
   (`claude-code#k3f9`). A plain `undo` in a history agents share says so. In-game announcements of AI changes name the
   actor. A player's agents' histories (`Alex/roof-builder`) are the player's: they read and undo them without

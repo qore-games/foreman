@@ -136,6 +136,7 @@ object EditTools {
                 prop("actor", Call.SCHEMA.deepCopy(), "Your agent name, as you give it to your edits: undo takes back your own history's changes", required = false)
             },
             modifies = true,
+            actor = true,
         ) { args -> undo(args) },
 
         Tool(
@@ -150,6 +151,7 @@ object EditTools {
                 prop("actor", Call.SCHEMA.deepCopy(), "Your agent name, as you give it to your edits: lists your own history", required = false)
                 enum("format", listOf("text", "json"), "json, for programs: {everyone (whether you may read everyone's), total, changes: [{id, order, time, by (its history), mine, label, world, dim, blocks, box?: [x1, y1, z1, x2, y2, z2], undo?: the undo count that takes it back, on yours, history_undo?: the same in its history (undo {count, player: by}), on your player's other histories}]}", required = false)
             },
+            actor = true,
         ) { args ->
             val viewer = History(args.caller ?: Caller.CONSOLE, args.call?.history)
             val admin = ServerTools.isAdmin(args.caller)

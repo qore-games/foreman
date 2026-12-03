@@ -33,7 +33,10 @@ class ActorTest {
         assertEquals("my-client#abcd", Call.sessionName("my/client", "abcdefgh"))
     }
 
-    /** A dispatcher with `edit` (changes the world, recording [ids]), `look` (doesn't) and `own` (has its own actor). */
+    /**
+     * A dispatcher with `edit` (changes the world, recording [ids]), `look` (doesn't), `own` (has an `actor` argument of
+     * its own) and `read` (doesn't change the world, declares the agent's actor).
+     */
     private fun dispatcher(seen: MutableList<Call?>, ids: List<Long>, answer: String = "Done") = McpDispatcher(Logger.getLogger("test"), { "" }, ToolRegistry().apply {
         add(Tool("edit", "", schema { string("label", "") }, modifies = true) {
             seen += Caller.call()
@@ -41,7 +44,8 @@ class ActorTest {
             ToolResult.text(answer)
         })
         add(Tool("look", "", schema { string("at", "") }) { seen += Caller.call(); ToolResult.text("Seen") })
-        add(Tool("own", "", schema { string("actor", "mine") }, modifies = true) { ToolResult.text("ok") })
+        add(Tool("own", "", schema { string("actor", "mine") }, modifies = true) { seen += Caller.call(); ToolResult.text("ok") })
+        add(Tool("read", "", schema { prop("actor", Call.SCHEMA.deepCopy(), "yours", required = false) }, actor = true) { seen += Caller.call(); ToolResult.text("read") })
     }, { emptyList() }) { _, _, _, _, _, _ -> }
 
     private fun call(tool: String, arguments: String) =
@@ -84,6 +88,19 @@ class ActorTest {
         val response = dispatcher(mutableListOf(), emptyList()).dispatch(call("edit", """{"actor": "a/b"}"""), null, "http")!!
         assertTrue(response.getAsJsonObject("result").get("isError").asBoolean)
         assertTrue("actor" in text(response))
+    }
+
+    @Test
+    fun theActorIsReadOnlyWhereItNamesTheAgent() {
+        val seen = mutableListOf<Call?>()
+        val d = dispatcher(seen, emptyList())
+        // A tool's own `actor` argument is its own: neither checked nor taken for the agent's name.
+        assertEquals("ok", text(d.dispatch(call("own", """{"actor": "a/b"}"""), null, "http")))
+        assertNull(seen.last()?.actor)
+        assertEquals("Seen", text(d.dispatch(call("look", """{"actor": "roofer"}"""), null, "http")))
+        assertNull(seen.last()?.actor)
+        assertEquals("read", text(d.dispatch(call("read", """{"actor": "roofer"}"""), null, "http")))
+        assertEquals("roofer", seen.last()?.actor)
     }
 
     @Test

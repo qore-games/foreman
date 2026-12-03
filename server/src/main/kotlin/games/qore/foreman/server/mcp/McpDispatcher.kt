@@ -134,7 +134,8 @@ class McpDispatcher(
 
         val start = System.currentTimeMillis()
         val result = try {
-            val call = Call(Call.actor(args.json), session).also { args.call = it }
+            // Only where it names the agent: another tool's own `actor` argument is its own business.
+            val call = Call(if (tool.takesActor) Call.actor(args.json) else null, session).also { args.call = it }
             // The mod's own pages undo by their history page: no ids to tell.
             Caller.acting(caller, call) { tool.handler(args) }.let { if (via == "mod") it else it.withChanges(call.recorded) }
         } catch (e: ToolError) {
