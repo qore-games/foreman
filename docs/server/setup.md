@@ -74,6 +74,16 @@ limits:
   max-asset-file-mb: 8
   max-asset-data-mb: 64
 
+# Undo histories (undo, history, the mod's History page): in memory, a restart clears them. Past the changes, blocks
+# or snapshot blocks of all of them, the oldest changes, anyone's, can't be undone any more (see World tools, "Undo").
+undo:
+  per-history: 50
+  max-changes: 1000
+  max-blocks: 20000000
+  max-snapshot-blocks: 8000000
+  # Minutes the history of an MCP session of the server's token stays once the session ended.
+  session-minutes: 30
+
 # Blocks whose exact states resource packs draw as custom blocks: rotated and mirrored pastes keep their states
 # (see Assets, "Custom-block carriers"). [] turns them all.
 carrier-blocks: [tripwire, note_block, brown_mushroom_block, red_mushroom_block, mushroom_stem, chorus_plant]

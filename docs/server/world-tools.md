@@ -84,9 +84,13 @@ alone), `/foreman undo [count] Alex/roof-builder [force]`. With `foreman.admin` 
 `history` and `/foreman history [history]` list the recent changes, newest first: the id, when, who, the label, the
 world and box, the blocks changed. You see your own (`agents: true`: with your agents'; `/foreman history` shows a
 player both, and the mod's [History page](../client/hub.md#history) too), one of your agents' histories by its name,
-and with `foreman.admin` (or the server's token) everyone's or any history's. Each history keeps 50 changes; snapshots
-of WorldEdit commands share a budget of 8 million blocks across all of them, the oldest changes leaving first. The
-history is in memory: a restart clears it.
+and with `foreman.admin` (or the server's token) everyone's or any history's.
+
+The histories are in memory, a restart clears them, and they stay bounded (`undo` in [`config.yml`](setup.md)): each
+keeps 50 changes (`per-history`), and all of them together 1000 changes (`max-changes`) that changed 20 million blocks
+(`max-blocks`) and keep 8 million blocks of WorldEdit commands' snapshots (`max-snapshot-blocks`), the oldest changes,
+anyone's, leaving first. The history of an MCP session of the server's token ([below](#agents-sharing-a-connection))
+goes 30 minutes after the session ended (`session-minutes`).
 
 ### Agents sharing a connection
 

@@ -24,7 +24,10 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
   actor. A player's agents' histories (`Alex/roof-builder`) are the player's: they read and undo them without
   `foreman.admin` (`history {player}` or `{agents: true}`, `undo {player: "Alex/roof-builder"}`, `/foreman undo`,
   `/foreman history`, which shows a player theirs with their agents'), and the mod's History page lists them with the
-  player's own, each with its Undo.
+  player's own, each with its Undo. Histories stay bounded however many agents and sessions there are: `undo` in
+  `config.yml` sets the changes each keeps (50), and the changes (1000), blocks changed (20 million) and snapshot blocks
+  (8 million) all of them keep together, the oldest, anyone's, leaving first; an MCP session's history goes 30 minutes
+  after the session ended (`session-minutes`).
 - A paste's record of the blocks it wrote frees its compressor's native memory at once instead of at the next garbage
   collection (map rebuilds of thousands of pastes held it in the server's native heap).
 - Renders and model checks drew an item display from its item model definition's first model alone (a composite's

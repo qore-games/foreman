@@ -143,10 +143,19 @@ class EditScope(val world: World, val change: Change) {
 object Edits {
     /** The histories' changes, newest first: every player's own, the console's (the server's token's too), each actor's. */
     private val histories = HashMap<History, ArrayDeque<Change>>()
-    private const val HISTORY_SIZE = 50
-    /** At most this many snapshot blocks in all the histories: the oldest changes, anyone's, can't be undone beyond it. */
-    private const val SNAPSHOT_BUDGET = 8_000_000L
     private var recorded = 0L
+
+    /**
+     * What the histories keep (config.yml `undo`): [perHistory] changes each; [changes] in all of them, which changed
+     * [blocks] at most and hold [snapshotBlocks] of WorldEdit commands' snapshots (the oldest changes, anyone's, leave
+     * first); the history of an MCP session of the server's token, [sessionMinutes] after the session ended.
+     */
+    data class Limits(
+        val perHistory: Int = 50, val changes: Int = 1000, val blocks: Long = 20_000_000, val snapshotBlocks: Long = 8_000_000, val sessionMinutes: Long = 30,
+    )
+
+    @Volatile
+    var limits = Limits()
 
     /** Everyone's changes, newest first. */
     val recent: List<Change> get() = synchronized(histories) { histories.values.flatten() }.sortedByDescending { it.order }
@@ -314,23 +323,39 @@ object Edits {
 
     /**
      * Adds [change] to its author's history, the newest, in its place in the order (given now unless [ordered] before).
-     * Over the snapshot budget, the oldest changes of anyone's leave.
+     * Past the [limits], the oldest changes leave: its history's own past [Limits.perHistory], then anyone's.
      */
     fun record(change: Change) {
         synchronized(histories) {
             if (change.order == 0L) change.order = ++recorded
             val history = histories.getOrPut(change.history) { ArrayDeque() }
             history.push(change)
-            if (history.size > HISTORY_SIZE) history.removeLast()
-            var snapshots = histories.values.sumOf { h -> h.sumOf { it.snapshotBlocks } }
-            while (snapshots > SNAPSHOT_BUDGET) {
+            val limits = limits
+            while (history.size > limits.perHistory.coerceAtLeast(1)) history.removeLast()
+            var count = histories.values.sumOf { it.size }
+            var blocks = histories.values.sumOf { h -> h.sumOf(::blocks) }
+            var snapshots = histories.values.sumOf { h -> h.sumOf(::snapshots) }
+            while (count > limits.changes || blocks > limits.blocks || snapshots > limits.snapshotBlocks) {
                 val oldest = histories.values.mapNotNull { it.peekLast() }.filter { it !== change }.minByOrNull { it.order } ?: break
                 histories[oldest.history]?.removeLast()
-                snapshots -= oldest.snapshotBlocks
+                count--
+                blocks -= blocks(oldest)
+                snapshots -= snapshots(oldest)
             }
             histories.values.removeIf { it.isEmpty() }
         }
         change.told(recorded = true)
+    }
+
+    /** The blocks the step [c] changed, its linked changes' included. */
+    private fun blocks(c: Change): Long = c.blocks.toLong()
+
+    /** The snapshot blocks the step [c] keeps, its linked changes' included. */
+    private fun snapshots(c: Change): Long = c.snapshotBlocks + c.linked.sumOf { it.snapshotBlocks }
+
+    /** Forgets [history] and its changes, which can't be undone any more: an MCP session's, some time after it ended. */
+    fun drop(history: History) {
+        synchronized(histories) { histories.remove(history) }
     }
 
     /** Takes [change] out of its history (undone, reverted). */

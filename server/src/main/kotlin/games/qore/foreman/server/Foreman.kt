@@ -28,6 +28,8 @@ import games.qore.foreman.server.tools.TestTools
 import games.qore.foreman.server.tools.SkillTools
 import games.qore.foreman.server.tools.WorldTools
 import games.qore.foreman.server.world.Assets
+import games.qore.foreman.server.world.Edits
+import games.qore.foreman.server.world.History
 import games.qore.foreman.server.world.Resources
 import games.qore.foreman.server.world.WorldData
 import net.kyori.adventure.text.Component
@@ -185,6 +187,13 @@ class Foreman : JavaPlugin() {
     private fun caller(owner: Tokens.Owner?) =
         owner?.takeIf { Bukkit.getPlayer(it.uuid)?.hasPermission(Bridge.PERMISSION) != false }?.let { Caller(it.uuid, it.name) }
 
+    /** A session of the server's token ended: its undo history goes `undo.session-minutes` later (a task only then). */
+    private fun sessionEnded(name: String) {
+        if (!worldTools) return
+        val ticks = Edits.limits.sessionMinutes.coerceAtLeast(0) * 60 * 20
+        Bukkit.getScheduler().runTaskLater(this, Runnable { Edits.drop(History(Caller.CONSOLE, name)) }, ticks)
+    }
+
     private fun startMcp(bridge: Bridge, dispatcher: McpDispatcher) {
         val token = Secrets.mcpToken(config.getString("mcp.token", "")!!, File(dataFolder, TOKEN_FILE))
         val mcp = McpServer(
@@ -196,6 +205,7 @@ class Foreman : JavaPlugin() {
             { bearer -> caller(bridge.tokens.owner(bearer)) },
             { bearer -> caller(bridge.tokens.editorOwner(bearer)) },
             dispatcher,
+            ::sessionEnded,
         ).also { it.start() }
         this.mcp = mcp
         writeMcpFile(mcp, token)

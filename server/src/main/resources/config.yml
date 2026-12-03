@@ -71,6 +71,19 @@ limits:
 # Block ids; [] turns them all.
 carrier-blocks: [tripwire, note_block, brown_mushroom_block, red_mushroom_block, mushroom_stem, chorus_plant]
 
+# Undo histories (undo, history, the mod's History page): in memory, a restart clears them.
+undo:
+  # Changes each history keeps (a player's, an AI agent's, an MCP session's).
+  per-history: 50
+  # Changes all the histories keep together, the blocks they changed, and the blocks of the snapshots WorldEdit
+  # commands' undo keeps: past any of them, the oldest changes, anyone's, can't be undone any more.
+  max-changes: 1000
+  max-blocks: 20000000
+  max-snapshot-blocks: 8000000
+  # Minutes the history of an MCP session of the server's token stays once the session ended (its client closed it,
+  # or newer sessions pushed it out).
+  session-minutes: 30
+
 # Areas a player locked (lock_area, /foreman lock): other players' Foreman edits inside them are refused.
 locks:
   # Their own block placing and breaking there too, and their changes to displays, furniture hitboxes, item frames and

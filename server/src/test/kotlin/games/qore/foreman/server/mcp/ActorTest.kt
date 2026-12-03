@@ -90,7 +90,8 @@ class ActorTest {
     fun sessionsOfTheServerTokenAreNamed() {
         val seen = mutableListOf<Call?>()
         val player = Caller(UUID.randomUUID(), "Alex")
-        val server = McpServer(Logger.getLogger("test"), "127.0.0.1", 0, false, "secret", { if (it == "alex") player else null }, { null }, dispatcher(seen, emptyList())).apply { start() }
+        val ended = mutableListOf<String>()
+        val server = McpServer(Logger.getLogger("test"), "127.0.0.1", 0, false, "secret", { if (it == "alex") player else null }, { null }, dispatcher(seen, emptyList()), ended::add).apply { start() }
         val http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
         fun post(token: String, body: String, session: String? = null) = http.send(
             HttpRequest.newBuilder(URI.create(server.url)).header("Authorization", "Bearer $token").header("Content-Type", "application/json")
@@ -108,6 +109,15 @@ class ActorTest {
             post("alex", look, theirs)
             assertNull(seen.last()?.session)
             assertEquals(2, seen.size)
+
+            // A session of the server's token that ends says so (its undo history can go); a player's has none.
+            fun delete(token: String, session: String) = http.send(
+                HttpRequest.newBuilder(URI.create(server.url)).header("Authorization", "Bearer $token").header("Mcp-Session-Id", session).DELETE().build(),
+                HttpResponse.BodyHandlers.discarding(),
+            )
+            delete("alex", theirs)
+            delete("secret", id)
+            assertEquals(listOf("agent-host#${id.take(4)}"), ended)
         } finally {
             server.stop()
         }

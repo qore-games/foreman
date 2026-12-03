@@ -186,7 +186,7 @@ object EditTools {
     private fun undoChanges(args: Args, own: History, ids: List<Long>): ToolResult {
         if (args.has("count") || args.has("player")) throw ToolError("Give changes, or count and player, not both")
         val changes = ids.map { id ->
-            Edits.find(id) ?: throw ToolError("No change #$id to undo: undone already, or out of the history (each keeps its last 50 changes; a restart clears them)")
+            Edits.find(id) ?: throw ToolError("No change #$id to undo: undone already, or out of the history (each keeps its last ${Edits.limits.perHistory} changes, all of them ${Edits.limits.changes}; a restart clears them)")
         }
         if (changes.any { it.author.id != own.caller.id }) ServerTools.admin(args)
         return outcome(Edits.undo(changes, args.bool("force", false)), "", null)

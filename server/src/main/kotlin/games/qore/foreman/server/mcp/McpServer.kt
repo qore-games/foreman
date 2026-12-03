@@ -39,6 +39,11 @@ class McpServer(
     /** The player whose mod's own pages hold a token (their calls are the builder's own edits, not an AI's), or null. */
     private val editorToken: (String) -> Caller?,
     private val dispatcher: McpDispatcher,
+    /**
+     * Told the name of a session of the server's token once it ends (its client closed it, or newer sessions pushed it
+     * out): its undo history can go.
+     */
+    private val sessionEnded: (String) -> Unit = {},
 ) {
     private val gson = Gson()
     private lateinit var server: HttpServer
@@ -52,8 +57,12 @@ class McpServer(
      * gone (404) and start again, listing the tools again.
      */
     private val sessions: MutableMap<String, Session> = Collections.synchronizedMap(object : LinkedHashMap<String, Session>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Session>) =
-            (size > MAX_SESSIONS).also { if (it) streams.close(eldest.key) }
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Session>) = (size > MAX_SESSIONS).also {
+            if (it) {
+                streams.close(eldest.key)
+                eldest.value.name?.let(sessionEnded)
+            }
+        }
     })
 
     /** Its thread lives only while changes are announced. */
@@ -143,7 +152,7 @@ class McpServer(
                 "GET" -> streaming = stream(exchange, session)
                 "DELETE" -> {
                     if (session != null) {
-                        sessions.remove(session)
+                        sessions.remove(session)?.name?.let(sessionEnded)
                         streams.close(session)
                     }
                     respond(exchange, 200, null)

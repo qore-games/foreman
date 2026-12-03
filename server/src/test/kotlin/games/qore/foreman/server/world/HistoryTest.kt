@@ -83,6 +83,32 @@ class HistoryTest {
     }
 
     @Test
+    fun theHistoriesKeepTheirLimits() {
+        val before = Edits.limits
+        try {
+            Edits.limits = Edits.Limits(perHistory = 3, changes = 5, blocks = 1000, snapshotBlocks = 100)
+            val w = world()
+            val a = (1..4).map { recorded(w, box(it, 0, 0, it, 0, 0), Call("cap-a-$u")) }
+            val b = (1..3).map { recorded(w, box(it, 9, 0, it, 9, 0), Call("cap-b-$u")) }
+            // Its own oldest past 3, then anyone's oldest past 5 in all.
+            assertEquals(listOf(a[3], a[2]), Edits.of(History(Caller.CONSOLE, "cap-a-$u")))
+            assertEquals(b.reversed(), Edits.of(History(Caller.CONSOLE, "cap-b-$u")))
+            assertEquals(5, Edits.recent.size)
+
+            // Blocks changed and snapshot blocks: the oldest leave, never the change being recorded.
+            val big = (1..2).map { n -> Change("big $n", w, Caller.CONSOLE, Call("cap-c-$u")).also { it.blocks = 600; it.touch(box(0, 0, 0, 0, 0, 0)); Edits.record(it) } }
+            assertEquals(listOf(big[1]), Edits.of(History(Caller.CONSOLE, "cap-c-$u")))
+            val shot = Change("snapshot", w, Caller.CONSOLE, Call("cap-d-$u")).also { it.snapshotBlocks = 500; Edits.record(it) }
+            assertEquals(listOf(shot), Edits.recent)
+
+            Edits.drop(History(Caller.CONSOLE, "cap-d-$u"))
+            assertTrue(Edits.recent.isEmpty())
+        } finally {
+            Edits.limits = before
+        }
+    }
+
+    @Test
     fun aCallKnowsTheStepsItRecorded() {
         val w = world()
         val call = Call("joiner-$u")
