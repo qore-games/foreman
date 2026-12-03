@@ -73,9 +73,9 @@ A paste puts the asset's **origin** at its `position`: the bottom centre of the 
 is its origin whatever its boxes. Changing an asset's boxes would move the bottom centre, and with it where new pastes
 land and where syncs put their copies' content; so when an asset area without an anchor gets other boxes (`set_mark`,
 `claim`, the mod's region editor, `define_asset`, `fit_asset`, `resize_asset`), its old bottom centre becomes its
-anchor first: trimming a building to tight parts never shifts it. (A `define_asset` box that leaves the old one
-altogether, or `plot`, is another build: no anchor is kept.) `move_asset` moves the anchor with the area (and anchors
-an asset a turn would shift by a block).
+anchor first: trimming a building to tight parts never shifts it. (Boxes that leave the old ones altogether, or a
+`define_asset` with `plot`, are another build: no anchor is kept, the one it had before included, unless `anchor` sets
+one.) `move_asset` moves the anchor with the area (and anchors an asset a turn would shift by a block).
 
 Set it on purpose with `set_mark {name, anchor: [x, y, z]}` or `define_asset {…, anchor}`: moving it shifts what
 syncs put in the existing copies (their origin stays where it was pasted). It may lie outside the asset's boxes (a

@@ -198,11 +198,13 @@ object AreaAssets {
     /**
      * [new] in place of asset area [old] whose boxes it changes: when neither has an anchor, anchored at the bottom centre
      * of [old]'s bounds, so its pastes keep landing where they did (copies synced, new pastes). Not when [new]'s bounds
-     * leave [old]'s altogether (an area given another build's box).
+     * leave [old]'s altogether (an area given another build's box): there the anchor it kept from [old] goes too, as
+     * where the old build's pastes landed means nothing for this one; one set anew stays.
      */
     fun keepOrigin(old: Area?, new: Area): Area {
-        if (old == null || TAG !in old.tags || old.anchor != null || new.anchor != null || old.boxes == new.boxes) return new
-        if (old.bounds.intersect(new.bounds) == null) return new
+        if (old == null || TAG !in old.tags || old.boxes == new.boxes) return new
+        if (old.bounds.intersect(new.bounds) == null) return if (new.anchor == old.anchor) new.copy(anchor = null) else new
+        if (old.anchor != null || new.anchor != null) return new
         return new.copy(anchor = origin(old.bounds))
     }
 

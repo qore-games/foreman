@@ -50,4 +50,18 @@ class PartsTest {
         // Far from the parts it never nests.
         assertFalse(copy(box(100, 6, 0, 135, 17, 17), emptyList()).nestsIn(parts))
     }
+
+    @Test
+    fun anAssetGivenAnotherBoxKeepsItsOriginOnlyWhereItOverlaps() {
+        val old = Area("hut", "w", listOf(box(0, 0, 0, 9, 9, 9)), tags = listOf(AreaAssets.TAG))
+        // Trimmed: anchored at its old bottom centre.
+        assertEquals(BlockVector3.at(4, 0, 4), AreaAssets.keepOrigin(old, old.copy(boxes = listOf(box(2, 0, 2, 9, 5, 9)))).anchor)
+        val anchored = old.copy(anchor = BlockVector3.at(1, 0, 1))
+        assertEquals(anchored.anchor, AreaAssets.keepOrigin(anchored, anchored.copy(boxes = listOf(box(0, 0, 0, 5, 5, 5)))).anchor)
+        // Another build's box: the old anchor means nothing there, a new one stays.
+        val elsewhere = listOf(box(100, 0, 100, 109, 9, 109))
+        assertEquals(null, AreaAssets.keepOrigin(anchored, anchored.copy(boxes = elsewhere)).anchor)
+        assertEquals(null, AreaAssets.keepOrigin(old, old.copy(boxes = elsewhere)).anchor)
+        assertEquals(BlockVector3.at(104, 0, 104), AreaAssets.keepOrigin(anchored, anchored.copy(boxes = elsewhere, anchor = BlockVector3.at(104, 0, 104))).anchor)
+    }
 }

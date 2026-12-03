@@ -81,7 +81,8 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
   centre of its bounds, as before). Changing an asset's boxes (`set_mark`, `claim`, the region editor, `define_asset`,
   `fit_asset`, `resize_asset`) anchors it at its old bottom centre first, so trimming it to tight parts moves neither
   new pastes nor its copies at their next sync; `move_asset` carries the anchor. `set_mark` and `define_asset` take
-  `anchor` to set it on purpose; `list_assets` (`anchor`, `origin`) and `asset_content` (`origin`) show it, the mod's
+  `anchor` to set it on purpose (boxes that leave the old ones altogether are another build: they keep no anchor,
+  unless `anchor` sets one); `list_assets` (`anchor`, `origin`) and `asset_content` (`origin`) show it, the mod's
   placement box and ghost stand on it and the asset tool marks it; asset files keep it as their `Origin`.
 - **Asset files.** `export_asset` writes an asset area with everything in it into one `.fasset` file of the library
   (gzipped NBT): its blocks inside its parts (block entities included), plugins' block data, entities (their data as
