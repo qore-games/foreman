@@ -23,7 +23,8 @@ object AssetFileTools {
                 "(block entities included), plugins' block data, entities (displays, markers, frames, armor stands…), furniture, " +
                 "points and areas, its note, tags and data, and its nested copies with the asset areas they copy embedded, so " +
                 "the file stands alone. To move an asset to another world or server, keep it in git or back it up: the same " +
-                "asset always gives the same bytes. Returns the file's path and size and what it holds; import_asset builds it.",
+                "asset always gives the same bytes. Returns the file's path in the library and its size and what it holds; " +
+                "import_asset builds it. Limited to max-edit-blocks per asset.",
             schema {
                 string("name", "Asset area id from list_assets (area:<world>/<area>)")
                 string("file", "Where in the asset library, folders with / (default: the area's name); .fasset is added. An existing file is replaced", required = false)
@@ -66,8 +67,7 @@ object AssetFileTools {
                 (if (before == null) "" else if (before.contentEquals(bytes)) ", the same bytes as the file it replaced" else ", replacing a different file") + "): " +
                 holds(main) + "." +
                 (if (embedded.isEmpty()) "" else "\nEmbedded (the assets its nested copies copy): " + embedded.joinToString("; ") { "${it.id}: ${holds(it)}" } + ".") +
-                (if (export.missing.isEmpty()) "" else "\nNot embedded: " + export.missing.entries.joinToString("; ") { (id, why) -> "$id ($why)" } + ".") +
-                "\nFile: ${file.absolutePath}"
+                (if (export.missing.isEmpty()) "" else "\nNot embedded: " + export.missing.entries.joinToString("; ") { (id, why) -> "$id ($why)" } + ".")
         )
     }
 

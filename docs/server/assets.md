@@ -338,7 +338,7 @@ An asset area holds more than a schematic can: its parts, plugins' block data, f
 tags and data, and copies of other assets nested in it. `export_asset {name, file?}` writes all of it into one file of
 the library (`plugins/Foreman/assets/<file>.fasset`, subfolders allowed; the area's name by default), with the asset
 areas its nested copies copy embedded, so that the file stands alone: to move an asset to another world or server, keep
-it in git, back it up. It returns the file's path and size and what it holds, and names the copies' assets it couldn't
+it in git, back it up. It returns the file's path in the library (never where the server's folder is) and size and what it holds, and names the copies' assets it couldn't
 embed (a schematic's: the server it goes to needs it in its library). The same asset always gives the same bytes: a
 file changes only when the asset did. The format is open, for other tools: [Asset files](../developers/asset-files.md).
 
