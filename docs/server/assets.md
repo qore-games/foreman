@@ -108,7 +108,8 @@ displays about the center of that block with their yaw turned; a [mirrored](#mir
 gives an existing one a new box, tags and note:
 
 - `fit: true` shrinks the box to what it holds (blocks that aren't air, entities, points) plus one block, within the box
-  you gave. `fit_asset` (`/foreman asset fit <name>`) does it again later, `margin` blocks around.
+  you gave; given an asset's own bounds, an asset [in parts](#assets-in-parts) keeps them, each fitted to what its
+  parts hold. `fit_asset` (`/foreman asset fit <name>`) does it again later, `margin` blocks around.
 - `plot: true` keeps only the box's size and puts it on the next free plot of the world, to build a new asset in. Plots
   form rows from the north-west corner of the world's asset areas, on the floor of the lowest one: the first spot,
   row by row (north to south) then west to east, that keeps 8 blocks from every area of the world, in rows 256 blocks

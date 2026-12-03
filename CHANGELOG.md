@@ -72,7 +72,8 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
   only what is in them. Each copy records its parts, and whether its paste wrote air (`ignore_air: false`, then recorded
   as written): syncs paste the same way (an asset's block turned to air goes on the map too, a hand edit in a part marks
   the copy changed), and syncs, deletes, fingerprints and `rotate_instance` never touch what lies outside its parts.
-  `set_mark {add: true}` adds a box to an area; in the mod's region editor ++shift+m++ adds the selection to the
+  `set_mark {add: true}` adds a box to an area (`define_asset` given an asset's own bounds keeps its parts, `fit: true`
+  fitting each to what it holds); in the mod's region editor ++shift+m++ adds the selection to the
   selected area and ++shift+delete++ removes a box (an asset's boxes are edited there once it has two); the asset tool
   and the copies layer draw the parts. `RegionCopyEvent.parts` (and `carried`) and `WorldInstance.parts` tell plugins.
   A copy lies in an asset (nested in its pastes, carried by moves, cuts and clipboards) when everything it wrote is

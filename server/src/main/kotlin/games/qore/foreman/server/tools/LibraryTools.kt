@@ -54,9 +54,10 @@ object LibraryTools {
             "Makes an asset area of the library (an area tagged `asset`, area:<world>/<name>), or redefines one: its box, " +
                 "tags and note. `fit` shrinks the box to what it holds (blocks, entities, points) plus a block; `plot` keeps " +
                 "only the box's size and puts it on the next free plot of the world (a grid beside the other asset areas, " +
-                "8 blocks apart), to build a new asset in. An asset of several parts keeps them when given its bounds, else " +
-                "becomes this one box (set_mark `add` adds parts). A changed box keeps where pastes land: an asset without " +
-                "an anchor is anchored at its old bottom center first; `anchor` sets it (the block pastes put at their " +
+                "8 blocks apart), to build a new asset in. An asset of several parts keeps them when given its bounds (fit " +
+                "fits them to what they hold), else becomes this one box (set_mark `add` adds parts). A changed box keeps where " +
+                "pastes land: an asset without an anchor is anchored at its old bottom center first (not on a box away from " +
+                "the old one, another build: its anchor goes); `anchor` sets it (the block pastes put at their " +
                 "position; moving it shifts what syncs put in existing copies). Undo puts the area back.",
             schema {
                 string("name", "Area name, e.g. market_stall")
@@ -348,20 +349,23 @@ object LibraryTools {
         val world = plugin.world(args.string("world", null))
         val name = args.string("name").trim()
         if (name.isEmpty() || name.any { it.isWhitespace() }) throw ToolError("An area name is one word")
-        var box = Box.of(args.vec("from"), args.vec("to"))
+        val given = Box.of(args.vec("from"), args.vec("to"))
         val fit = args.bool("fit", false)
-        if (fit && args.bool("plot", false)) throw ToolError("fit reads what a box holds and plot finds an empty one: give one of them")
-        if (args.bool("plot", false)) box = Library.plot(plugin.worlds, world.name, box)
-        if (fit) box = fitted(plugin, world, box, 1)
+        val plot = args.bool("plot", false)
+        if (fit && plot) throw ToolError("fit reads what a box holds and plot finds an empty one: give one of them")
         val tags = Area.tags(listOf(AreaAssets.TAG) + args.strings("tags"))
         val old = plugin.worlds.area(name, world.name)
-        // Its own bounds again (a client saving its tags or note): its parts stay.
-        val boxes = old?.boxes?.takeIf { old.bounds == box } ?: listOf(box)
+        // Its own bounds again (a client saving its tags or note, or fitting it): its parts stay, fitted with it.
+        val parts = old?.boxes?.takeIf { old.bounds == given && !plot }
+        var box = given
+        if (plot) box = Library.plot(plugin.worlds, world.name, box)
+        if (fit) box = fitted(plugin, world, box, 1, parts ?: listOf(box))
+        val boxes = parts?.mapNotNull { it.intersect(box) } ?: listOf(box)
         val redefined = (old ?: Area(name, world.name, listOf(box))).copy(
             boxes = boxes, tags = (old?.tags.orEmpty() + tags).distinct(), note = args.string("note", null) ?: old?.note ?: "",
         )
         // On a plot it is another build: where the old one's pastes landed means nothing there.
-        val kept = if (args.bool("plot", false)) redefined.copy(anchor = null) else AreaAssets.keepOrigin(old, redefined)
+        val kept = if (plot) redefined.copy(anchor = null) else AreaAssets.keepOrigin(old, redefined)
         val area = args.vec("anchor", null)?.let { kept.copy(anchor = it) } ?: kept
         save(plugin, "define asset $name", old, area)
         return reply(args, area, if (old == null) "Defined" else "Redefined")
