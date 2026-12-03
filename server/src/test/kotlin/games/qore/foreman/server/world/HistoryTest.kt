@@ -3,10 +3,13 @@ package games.qore.foreman.server.world
 import com.sk89q.worldedit.math.BlockVector3
 import games.qore.foreman.server.mcp.Call
 import games.qore.foreman.server.mcp.Caller
+import games.qore.foreman.server.mcp.ToolError
+import games.qore.foreman.server.tools.EditTools
 import org.bukkit.World
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.lang.reflect.Proxy
@@ -53,6 +56,30 @@ class HistoryTest {
         assertEquals(History(Caller.CONSOLE, "client#$u"), Edits.history("client#$u"), "an actor by its name alone")
         assertEquals(History(alex), Edits.history("alex$u"))
         assertTrue("console/a-$u" in Edits.names())
+    }
+
+    @Test
+    fun aPlayerHasTheirAgentsHistories() {
+        val w = world()
+        val alex = Caller(UUID.randomUUID(), "Alex$u")
+        val steve = Caller(UUID.randomUUID(), "Steve$u")
+        recorded(w, box(0, 0, 0, 1, 1, 1), author = alex)
+        recorded(w, box(0, 0, 0, 1, 1, 1), Call("roof-$u"), author = alex)
+        recorded(w, box(9, 0, 0, 9, 1, 1), Call("roof-$u"), author = steve)
+        val roof = History(alex, "roof-$u")
+
+        assertEquals(setOf(History(alex), roof), Edits.histories(alex).toSet())
+        assertEquals(roof, Edits.history("roof-$u", alex), "an agent by its name alone: the player's, not another's")
+        assertEquals(roof, Edits.history("alex$u/ROOF-$u", alex))
+        assertNull(Edits.history("steve$u/roof-$u", alex))
+
+        // Theirs to read and undo without foreman.admin; another player's with it only.
+        val viewer = History(alex)
+        assertEquals(roof, EditTools.named(viewer, false, "roof-$u"))
+        assertEquals(viewer, EditTools.named(History(alex, "roof-$u"), false, "alex$u"))
+        assertThrows(ToolError::class.java) { EditTools.named(viewer, false, "steve$u/roof-$u") }
+        assertEquals(History(steve, "roof-$u"), EditTools.named(viewer, true, "steve$u/roof-$u"))
+        assertNull(EditTools.named(viewer, false, "alex$u/painter"))
     }
 
     @Test

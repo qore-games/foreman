@@ -25,12 +25,14 @@ tool.
 
 With the Foreman plugin on the server, **World → History** lists the changes made with Foreman since the server started
 (its `history` tool: your AI's edits, yours, the regions and display tools'), newest first: what, when, who, the world
-and the size of the box it changed. Yours by default; **Everyone's** when the server lets you read them (`foreman.admin`).
+and the size of the box it changed. Yours and your AI agents' by default (an agent that names itself keeps a history of
+its own, `you/roof-builder`); **Everyone's** when the server lets you read them (`foreman.admin`).
 
 - **Teleport** takes you above the box (the game's `/tp`, an operator's) and closes the hub.
-- **Undo** on your own changes undoes back to that one: your last change, or **Undo to here** for an older one, which
-  undoes your later ones too (click twice). The server refuses to undo a change someone else changed over since, or
-  one inside an area another player [locked](../server/world-context.md#locks), and the page shows why.
+- **Undo** on your own changes and your agents' undoes back to that one in its history: its last change, or **Undo to
+  here** for an older one, which undoes the later ones of that history too (click twice). The server refuses to undo a
+  change someone else changed over since, or one inside an area another player
+  [locked](../server/world-context.md#locks), and the page shows why.
 
 The page asks the server when it opens and on **Refresh**: nothing is read while it's closed.
 

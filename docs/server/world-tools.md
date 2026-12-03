@@ -69,19 +69,24 @@ call that made it ends with it, and `history` lists it.
 
 `undo` and `/foreman undo [count]` take back the last changes of your history, newest first, never someone else's.
 `undo {changes: [41, 43]}` and `/foreman undo #41 #43` take back those changes alone, newest first, whatever was changed
-elsewhere since: yours, or anyone's with `foreman.admin`.
+elsewhere since: yours and your agents', or anyone's with `foreman.admin`.
 
 Undoing a change puts back the blocks as they were before it, so it would wipe what was built there since. When a later
 change overlaps its box (blocks or entities it touched), undo refuses it and says whose change it is (its id, label
 and box); `force: true` (`/foreman undo [count] force`) undoes it anyway. Plain undo counts the changes of other
-histories; undo by id counts any later change, your own too: undo those first, or name them all. With
-`foreman.admin` you can undo another history: `undo {player: "Alex"}`, `/foreman undo [count] [player] [force]`
-(`console` for the console's history, `console/roof-builder` or `roof-builder` for an agent's).
+histories; undo by id counts any later change, your own too: undo those first, or name them all. A player's AI agents
+that name themselves ([below](#agents-sharing-a-connection)) work in histories of the player's (`Alex/roof-builder`):
+the player reads and undoes them without `foreman.admin`, `undo {player: "Alex/roof-builder"}` (or `roof-builder`
+alone), `/foreman undo [count] Alex/roof-builder [force]`. With `foreman.admin` you can undo anyone's history:
+`undo {player: "Steve"}`, `/foreman undo [count] [history] [force]` (`console` for the console's history,
+`console/roof-builder` or `roof-builder` for an agent's).
 
-`history` and `/foreman history [player]` list the recent changes, newest first: the id, when, who, the label, the
-world and box, the blocks changed. You see your own; with `foreman.admin` (or the server's token) everyone's, or one
-history's. Each history keeps 50 changes; snapshots of WorldEdit commands share a budget of 8 million blocks across all
-of them, the oldest changes leaving first. The history is in memory: a restart clears it.
+`history` and `/foreman history [history]` list the recent changes, newest first: the id, when, who, the label, the
+world and box, the blocks changed. You see your own (`agents: true`: with your agents'; `/foreman history` shows a
+player both, and the mod's [History page](../client/hub.md#history) too), one of your agents' histories by its name,
+and with `foreman.admin` (or the server's token) everyone's or any history's. Each history keeps 50 changes; snapshots
+of WorldEdit commands share a budget of 8 million blocks across all of them, the oldest changes leaving first. The
+history is in memory: a restart clears it.
 
 ### Agents sharing a connection
 

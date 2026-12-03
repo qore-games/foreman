@@ -26,7 +26,7 @@ import org.bukkit.entity.Player
 
 /**
  * `/foreman mark <name> [note…]` (WorldEdit selection, or where you stand), `unmark <name>`, `marks`,
- * `tag|untag <name> <tag…>`, `lock|unlock <area> [force]`, `undo [count] [player] [force]` or `undo #<id>… [force]`, `history [player]`, `asset save|new <name> [tags…]` (WorldEdit selection), `asset fit <name>`, `model spawn <model> [scale]`,
+ * `tag|untag <name> <tag…>`, `lock|unlock <area> [force]`, `undo [count] [history] [force]` or `undo #<id>… [force]`, `history [history]`, `asset save|new <name> [tags…]` (WorldEdit selection), `asset fit <name>`, `model spawn <model> [scale]`,
  * `model list [filter] [page]` (the resources' item models), `token revoke <player>`, `tools [filter]`, `skills`,
  * `world show|export|import [world]` (the world's profile and areas as YAML in plugins/Foreman/worlds), `status`.
  * All but `token`, `tools`, `skills` and `status` are about the world: they need FastAsyncWorldEdit and the world feature.
@@ -97,8 +97,8 @@ class ForemanCommand(private val plugin: Foreman) : TabExecutor {
                     val name = args.getOrNull(1)
                     val admin = sender.hasPermission(ServerTools.PERMISSION)
                     Bukkit.getScheduler().runTaskAsynchronously(plugin, Runnable {
-                        // Off the main thread: the boxes are read from the edits' histories.
-                        val text = runCatching { EditTools.history(History(Caller.of(sender)), admin, name) }
+                        // Off the main thread: the boxes are read from the edits' histories. A player's own come with their agents'.
+                        val text = runCatching { EditTools.history(History(Caller.of(sender)), admin, name, agents = name == null && !admin) }
                         Bukkit.getScheduler().runTask(plugin, Runnable {
                             text.onSuccess { t ->
                                 val lines = t.lines()
@@ -184,8 +184,9 @@ class ForemanCommand(private val plugin: Foreman) : TabExecutor {
     }
 
     /**
-     * `/foreman undo [count] [player] [force]`: the sender's own last changes, another history's with foreman.admin;
-     * `/foreman undo #<id>… [force]`: those changes alone (others' with foreman.admin).
+     * `/foreman undo [count] [history] [force]`: the sender's own last changes, or those of an agent working as them
+     * (`Alex/roof-builder`), anyone's with foreman.admin; `/foreman undo #<id>… [force]`: those changes alone (others'
+     * with foreman.admin).
      */
     private fun undo(sender: CommandSender, args: List<String>) {
         val force = args.any { it.equals("force", true) }
@@ -194,9 +195,13 @@ class ForemanCommand(private val plugin: Foreman) : TabExecutor {
         val name = args.firstOrNull { it.toIntOrNull() == null && !it.startsWith("#") && !it.equals("force", true) }
         val own = History(Caller.of(sender))
         val admin = sender.hasPermission(ServerTools.PERMISSION)
-        val history = if (name == null || name.equals(own.name, true)) own else {
-            if (!admin) return Msg.error(sender, Component.text("Undoing someone else's changes needs ${ServerTools.PERMISSION}"))
-            Edits.history(name) ?: return Msg.error(sender, Component.text("$name has no changes to undo"))
+        val history = if (name == null) own else {
+            val named = try {
+                EditTools.named(own, admin, name)
+            } catch (e: ToolError) {
+                return Msg.error(sender, Component.text("Undoing someone else's changes needs ${ServerTools.PERMISSION}"))
+            }
+            named ?: return Msg.error(sender, Component.text("$name has no changes to undo"))
         }
         val changes = ids.map { Edits.find(it) ?: return Msg.error(sender, Component.text("No change #$it to undo")) }
         if (changes.any { it.author.id != own.caller.id } && !admin) return Msg.error(sender, Component.text("Undoing someone else's changes needs ${ServerTools.PERMISSION}"))
@@ -211,10 +216,14 @@ class ForemanCommand(private val plugin: Foreman) : TabExecutor {
         })
     }
 
-    /** `undo` and `history` take a count (undo), the history whose changes it is (admins: a player, `console`, an actor) and `force` (undo). */
+    /**
+     * `undo` and `history` take a count (undo), the history whose changes it is (the sender's agents'; admins: a player,
+     * `console`, an actor) and `force` (undo).
+     */
     private fun changeCompletions(sender: CommandSender, args: Array<out String>): List<String> {
         if (!plugin.worldTools) return emptyList()
-        val players = if (sender.hasPermission(ServerTools.PERMISSION)) (Edits.names() + Caller.CONSOLE.name).distinct() else emptyList()
+        val players = if (sender.hasPermission(ServerTools.PERMISSION)) (Edits.names() + Caller.CONSOLE.name).distinct()
+            else Edits.histories(Caller.of(sender)).map { it.name }
         val options = if (args[0] == "undo") players + "force" else if (args.size == 2) players else emptyList()
         return options.filter { it.startsWith(args.last(), ignoreCase = true) && it !in args.drop(1).dropLast(1) }
     }
@@ -262,7 +271,7 @@ class ForemanCommand(private val plugin: Foreman) : TabExecutor {
 
     private fun usage(sender: CommandSender): Boolean {
         Msg.info(sender, Component.text(
-            "/foreman mark <name> [note] | unmark <name> | marks | tag|untag <name> <tag…> | lock|unlock <area> [force] | undo [count] [player] [force] | undo #<id>… [force] | history [player] | asset save|new <name> [tags…] | asset fit <name> | model spawn <model> [scale] | model list [filter] [page] | token revoke <player> | tools [filter] | skills | world show|export|import [world] | testplayer … | status"
+            "/foreman mark <name> [note] | unmark <name> | marks | tag|untag <name> <tag…> | lock|unlock <area> [force] | undo [count] [history] [force] | undo #<id>… [force] | history [history] | asset save|new <name> [tags…] | asset fit <name> | model spawn <model> [scale] | model list [filter] [page] | token revoke <player> | tools [filter] | skills | world show|export|import [world] | testplayer … | status"
         ))
         return true
     }

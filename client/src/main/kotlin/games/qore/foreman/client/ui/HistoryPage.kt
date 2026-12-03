@@ -7,6 +7,7 @@ import games.qore.foreman.client.ui.kit.Style
 import games.qore.foreman.client.ui.kit.Theme
 import games.qore.foreman.client.ui.kit.Ui
 import games.qore.foreman.client.util.JSON
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -17,17 +18,20 @@ import java.util.concurrent.CompletableFuture
 
 /**
  * The hub's World → History page: the server's undo history (its `history` tool), newest first: when, who, what, the
- * world and the size of the box it changed, with Teleport to the box and, on the player's own changes, Undo (the
- * server's `undo`, back to that one: it refuses one that others changed over since, and says so). The player's own
- * changes, or everyone's when the server lets them read those. Read when the page opens and on Refresh: nothing is
- * asked while it is closed.
+ * world and the size of the box it changed, with Teleport to the box and, on the player's own changes and their AI
+ * agents' (histories `<player>/<agent>`), Undo (the server's `undo` of that history, back to that one: it refuses one
+ * that others changed over since, and says so). The player's own changes and their agents', or everyone's when the
+ * server lets them read those. Read when the page opens and on Refresh: nothing is asked while it is closed.
  */
 object HistoryPage {
-    /** A change as `history` gives it in JSON: [undo] is the undo count that takes it back (the player's own only). */
+    /**
+     * A change as `history` gives it in JSON: [undo] is the undo count that takes it back (the player's own),
+     * [historyUndo] the same in its history [by] (their agents').
+     */
     @Serializable
     data class Change(
         val order: Long, val time: Long, val by: String, val mine: Boolean = false, val label: String, val world: String, val dim: String = "",
-        val blocks: Int = 0, val box: List<Int>? = null, val undo: Int? = null,
+        val blocks: Int = 0, val box: List<Int>? = null, val undo: Int? = null, @SerialName("history_undo") val historyUndo: Int? = null,
     )
 
     /** What `history` gives: the changes, and whether this player may read [everyone]'s. */
@@ -88,19 +92,21 @@ object HistoryPage {
 
     private fun row(ui: Ui, c: Change, x: Int, y: Int, w: Int, close: () -> Unit) {
         ui.card(x, y, w, ROW - 3, if (ui.hovered(x, y, w, ROW - 3)) Theme.PANEL_HOVER else Theme.PANEL)
-        val buttons = (if (c.box != null) 64 else 0) + (if (c.undo != null) 84 else 0)
+        val count = c.undo ?: c.historyUndo
+        val buttons = (if (c.box != null) 64 else 0) + (if (count != null) 84 else 0)
         ui.text(ui.fit(c.label, w - 16 - buttons), x + 8, y + 4, Theme.TEXT)
         val size = c.box?.let { b -> " · ${b[3] - b[0] + 1}×${b[4] - b[1] + 1}×${b[5] - b[2] + 1}" }.orEmpty()
         val details = "${ago(c.time)} · ${if (c.mine) "you" else c.by} · ${c.world}$size · ${c.blocks} block${if (c.blocks == 1) "" else "s"}"
         ui.text(ui.fit(details, w - 16 - buttons), x + 8, y + 15, if (c.mine) Theme.MUTED else Theme.FAINT)
         var bx = x + w - 6
-        c.undo?.let { count ->
+        count?.let { n ->
             bx -= 80
             val asking = confirm == c.order
-            val label = if (asking) "Sure?" else if (count == 1) "Undo" else "Undo to here"
-            val tip = if (count == 1) "Undo your last change" else "Undo your last $count changes, back to this one (undo takes them back newest first)"
+            val label = if (asking) "Sure?" else if (n == 1) "Undo" else "Undo to here"
+            val whose = if (c.mine) "your" else "${c.by}'s"
+            val tip = if (n == 1) "Undo $whose last change" else "Undo $whose last $n changes, back to this one (undo takes them back newest first)"
             ui.button(bx, y + 5, 78, 16, label, if (asking) Style.DANGER else Style.NORMAL, !loading, tip) {
-                if (!asking) confirm = c.order else undo(count)
+                if (!asking) confirm = c.order else undo(n, if (c.undo != null) null else c.by)
             }
         }
         if (c.box != null) {
@@ -120,7 +126,10 @@ object HistoryPage {
         val name = Minecraft.getInstance().player?.name?.string
         val args = buildJsonObject {
             put("format", "json")
-            if (!everyone && name != null) put("player", name)
+            if (!everyone && name != null) {
+                put("player", name)
+                put("agents", true)
+            }
         }
         ServerCalls.run({ JSON.decodeFromString(Page.serializer(), ServerCalls.text(ServerCalls.callNow("history", args))) }) { result ->
             loading = false
@@ -131,11 +140,18 @@ object HistoryPage {
         }
     }
 
-    /** The server's `undo` of the player's last [count] changes; its answer (a refusal too) shows on the page. */
-    private fun undo(count: Int) {
+    /**
+     * The server's `undo` of the last [count] changes of the player's history, or of their agent's [history]; its answer
+     * (a refusal too) shows on the page.
+     */
+    private fun undo(count: Int, history: String?) {
         confirm = null
         loading = true
-        ServerCalls.run({ ServerCalls.text(ServerCalls.callNow("undo", buildJsonObject { put("count", count) })) }) { result ->
+        val args = buildJsonObject {
+            put("count", count)
+            history?.let { put("player", it) }
+        }
+        ServerCalls.run({ ServerCalls.text(ServerCalls.callNow("undo", args)) }) { result ->
             loading = false
             message = result.fold({ it to if ("not undone" in it) Theme.WARN else Theme.OK }, { (it.message ?: "Couldn't undo") to Theme.ERROR })
             refresh()

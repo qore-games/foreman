@@ -21,7 +21,10 @@ One version for the mod, the plugin and the API artifacts, [semantic](https://se
   that plain `undo` and `history` read with the same `actor`, and another actor's later change over them stops its
   undo as another player's does. Each MCP session of the server's token has its own history too, named after its client
   (`claude-code#k3f9`). A plain `undo` in a history agents share says so. In-game announcements of AI changes name the
-  actor.
+  actor. A player's agents' histories (`Alex/roof-builder`) are the player's: they read and undo them without
+  `foreman.admin` (`history {player}` or `{agents: true}`, `undo {player: "Alex/roof-builder"}`, `/foreman undo`,
+  `/foreman history`, which shows a player theirs with their agents'), and the mod's History page lists them with the
+  player's own, each with its Undo.
 - A paste's record of the blocks it wrote frees its compressor's native memory at once instead of at the next garbage
   collection (map rebuilds of thousands of pastes held it in the server's native heap).
 - Renders and model checks drew an item display from its item model definition's first model alone (a composite's

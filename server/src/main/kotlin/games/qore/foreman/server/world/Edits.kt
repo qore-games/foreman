@@ -164,6 +164,18 @@ object Edits {
         return all.firstOrNull { it.name.equals(name, true) } ?: all.firstOrNull { it.actor.equals(name, true) }
     }
 
+    /**
+     * [caller]'s history named [name] among those with changes: theirs (`Alex`) or one of the agents' working as them
+     * (`Alex/roof-builder`, or `roof-builder` alone), else null.
+     */
+    fun history(name: String, caller: Caller): History? {
+        val theirs = histories(caller)
+        return theirs.firstOrNull { it.name.equals(name, true) } ?: theirs.firstOrNull { it.actor.equals(name, true) }
+    }
+
+    /** [caller]'s histories with changes: their own and those of the agents working as them. */
+    fun histories(caller: Caller): List<History> = synchronized(histories) { histories.keys.filter { it.caller.id == caller.id } }
+
     /** The names of the histories with changes, for completion. */
     fun names(): List<String> = synchronized(histories) { histories.keys.map { it.name } }
 
