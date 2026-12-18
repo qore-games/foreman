@@ -40,6 +40,12 @@ working on the code.
   (`Mc.TEXT_EDITING`). Build every version (`./gradlew build`): one that lacks the member fails to compile.
 - A new Minecraft version: copy the newest `client/versions/<minecraft>`, set its `gradle.properties` (the oldest Fabric
   API that runs on the release), make it compile, then play it: a mixin whose target is gone fails only in game.
+- The flashback_* tools (`client/…/flashback/`) drive the Flashback replay mod through `Mc.flashback()`, whose
+  `FlashbackMc` reaches into one Flashback release's classes, compiled against it (`compileOnly` from Modrinth in the
+  version's `build.gradle.kts`, `Mc.FLASHBACK` its version, `""` for none). A version without one: `FLASHBACK = ""`, no
+  dependency. A newer Flashback: its Modrinth version id and `Mc.FLASHBACK`, then check its classes still match. What
+  replays show besides Flashback's own state (post effects, glow) is `FlashbackLook`, through the mixins of
+  `mc/mixin/flashback`, which `FlashbackMixins` (the version's mixin config plugin) adds only with that release.
 - The plugin is one jar for every Paper version, compiled against the oldest (`paper_version`): where a newer Paper
   changed what a method means, the plugin looks the new one up at runtime (`TestTools.isMarkedInvulnerable`).
 

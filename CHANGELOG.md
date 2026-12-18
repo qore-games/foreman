@@ -3,6 +3,59 @@
 One version for the mod, the plugin and the API artifacts, [semantic](https://semver.org): a release is the tag
 `v<version>` of `mod_version` in `gradle.properties`, and its notes are its section here.
 
+## [Unreleased]
+
+### Server list (mod)
+
+- The hub's **Servers** page: the servers a program on your computer lists in a JSON file (`-Dforeman.servers=<file>` or
+  the page's setting), by state (running first) or by group, with their state and players, and a search. **Join**
+  connects (or, on the same proxy, runs the list's move command alone), starting first the stopped proxy it goes
+  through; **Start & join** starts a stopped one and joins it once it runs (tried again for a few seconds while a proxy
+  learns its servers); each server's **•••** menu sends Start, Restart, Stop or Rebuild (asked first) to the list's
+  program. A **⇄** button beside Multiplayer on the title screen and one on the Multiplayer screen open it. The plugin's
+  hello now says its game port and folder name, so the page knows which server you're on.
+
+### Flashback replays (mod)
+
+- Client tools driving the Flashback replay mod, for an AI to film cinematic shots of a recorded session:
+  `flashback_record` (start, stop with a name, cancel), `flashback_replays`, `flashback_open` and `flashback_close`,
+  `flashback_seek` (a time, play or pause, playback speed), `flashback_camera` (camera keyframes, fixed or following an
+  entity, with easing and FOV, replacing the camera tracks in one undo step), `flashback_visibility` (HUD parts, name
+  tags, kinds of things, entities and entity types hidden) and `flashback_export` (a range to a video at a size,
+  frame rate, container and codec, with a replay speed for slow motion rendered frame by frame; it returns at once and
+  `flashback_status` follows it to the file). Flashback has no API: the tools are made for Flashback 0.50.0 on
+  Minecraft 26.3 and refuse another release, saying which one they need; without Flashback only `flashback_status` is
+  listed. Flashback stays optional: nothing of it loads unless that release is installed.
+- Replays draw the post effects the recording client had (Flashback records them but doesn't play them back): at their
+  time, in the editor and every export, after seeks too; recordings carry the ones active when they start (each
+  snapshot holds them). `flashback_effects` shows them and sets them by hand per replay (replace, add on top, back to
+  the recorded ones), for replays recorded without them.
+- `flashback_visibility` `glow: false`: no glowing outlines in the replay (those an entity had for the recording player),
+  but on entities Flashback's entity menu forces to glow. `flashback_status` lists the world clocks the client has.
+
+### Level design QA (plugin)
+
+- `survey`: every level design check over a whole map (up to 1024 x 1024 columns), tiled, with a summary per kind, the
+  worst findings of each with a one-line fix, and first-person snapshots of the worst. The reachability sweep floods
+  the whole map at once from `start` (tiles stitched into one walk graph).
+- New `check` kinds, in `survey` too: `reach` (walkable places nobody reaches, with their size and the step up to them;
+  traps players can't leave without a double jump), `stairs` (stairs into a wall, a ceiling or mid-air, a first step
+  too high, no headroom, ladders leading nowhere, platforms reached only by a jump), `obstruction` (ways narrower than
+  `width` because of furniture or a post, posts standing in a road, full collision cells around thin models),
+  `embedded` (furniture models in blocks, collision cells walled into a wall or a planter), `clutter` (furniture placed
+  twice or heaped at random angles, seats without legroom), `surface` (top blocks wrong for their slope, rules or a
+  natural preset). `facing` finds seats looking past their table, a set's own chairs included. Findings carry a fix.
+- Walking: nobody walks on furniture (its collision cells are no floor), every kind of bars is a railing, and a stairs
+  block's front half is a 1-block jump from a floor up to 1.5 under its top.
+- Checks of what a place shows besides its blocks (displays, furniture, text displays, ModelEngine models read through
+  its API), in `check` and `survey`: `duplicates` (one thing shown twice at one spot, one board twice side by side),
+  `sunk` (displays and models going into blocks past a decal's flush, frames framing nothing), `floating_models`
+  (pieces nothing holds; the tag `floats` or `allow_floating` for what flies).
+- `check` from viewpoints (`views`): `occlusion` (how much of each hero piece or area the things in front hide, and
+  what) and `spacing` (the angular width of groups seen side by side and the gaps between them, unequal gaps with the
+  blocks to move).
+- Item displays are drawn through their own display transform (`none`, `head`…), not always `fixed`.
+
 ## [1.4.0] - 2026-12-03
 
 ### Fixes (plugin)

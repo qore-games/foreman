@@ -37,10 +37,12 @@ your root displays instead (same entities, new places): follow both with
 | `place(type, player, against, face)` | Places wall, ceiling or hanging furniture as a player would |
 | `place(type, player, against, face, yaw)` | The same, turned to `yaw` where the face leaves it free to turn (under a ceiling): the mod's placement tool places what its preview shows. By default the player's yaw |
 | `remove(world, handle)` | Removes one of that world without drops (look it up there only: worlds cloned from one map hold furniture with the same handles) |
+| `turn(world, handle, yaw, root)` | Turns one to `yaw` where it stands (its root moved to `root` when given), the same furniture kept: its state, setup and the tags a pasted copy gives it. `place_furniture {turn}` fixes a piece facing the wrong way with it. Throws `IllegalStateException` saying why when refused; by default null (not supported) |
 
 A `FurnitureType` gives its `id`, the `surfaces` it goes on (`floor`, `wall`, `ceiling`, `hanging`), its `rotations`
 (4 or 8), its `footprint` (collision cells relative to the root, front facing north), whether it's `interactive`
-(seats, containers: players must reach it), and its item `model` and `pose` so renders can draw it. `pose(face, yaw)`
+(seats, containers: players must reach it), its `seats` (where players sit, front facing north: empty by default), and
+its item `model` and `pose` so renders can draw it. `pose(face, yaw)`
 is where its display shows the model attached to a face of a block (`DOWN` under a ceiling, a side on a wall), as
 `place` puts it, null where it doesn't go: the mod's placement tool previews furniture with these poses
 (`list_furniture`'s `poses`), so return the ones your placement really gives. By default it is `pose` on a floor and
@@ -48,7 +50,9 @@ nothing elsewhere.
 
 `check` compares what players meet with these: the model (its elements, posed by the display) against the cells of
 each placed furniture (`collision`: model players walk into where no cell stops them), against the blocks under and
-behind it, and against other models. `list_furniture {audit: true}` does it for each type's `footprint` and floor
+behind it, and against other models. Its `facing` check reads which way each piece turns: a model's front faces north
+(the side players use: a cabinet's doors, a screen, a desk's kneehole, a counter's customers' side) and a seat faces
+the way its sitter looks, so a chair and its desk face each other; give `seats` so it knows chairs from tables. `list_furniture {audit: true}` does it for each type's `footprint` and floor
 `pose`: run it after changing either.
 
 ## The look of each furniture

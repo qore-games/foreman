@@ -15,7 +15,7 @@ overlays and furniture that go with them.
 | **Displays** | `list_displays`, `edit_displays` (move, turn, scale, stretch, view range), `spawn_display`, `remove_displays`, `list_models` ([displays and models](displays.md)) |
 | **Entities** | `list_entities`, `edit_entities`, `remove_entities`, `copy_entities`: any entity's name, scoreboard tags, persistent data and NBT, a display's view range, a text display's text, a mob's AI, attributes and health, in bulk; removed with undo, copied ([entities](displays.md#entities)) |
 | **Objects** | `object_kinds`, `list_objects`, `place_objects`, `edit_objects`, `remove_objects`: what plugins draw with entities and declare ([world objects](../developers/world-objects.md)) |
-| **Checking** | `check`, `find_defects`, `measure_site`, `repair_terrain`, `connect_doors` |
+| **Checking** | `check`, `survey`, `find_defects`, `measure_site`, `repair_terrain`, `connect_doors` |
 | **Context** | `set_mark`, `claim`, `world_profile`, `points` ([world context](world-context.md)) |
 | **Undo** | `undo` reverts your own changes, or given ones by id, furniture, displays and objects included, `history` lists them ([undo](#undo)) |
 
@@ -24,7 +24,19 @@ overlays and furniture that go with them.
 `check` walks an area like a player and reports, with coordinates: unreachable rooms, seats and containers, steps that
 need a jump, blocked doors, wrong double-door hinges, furniture in front of doors or inside walls, sunk or floating
 builds, cliffs, steep or broken roads, floating blocks and overlapping claims. The client draws what it found as the
-*Check issues* overlay.
+*Check issues* overlay. For a whole map, [survey](#survey) runs every check tiled.
+
+The level design checks read the place the way a player crosses it (`start`: where players come from; without it, the
+outdoor spots on the box's sides). Findings end with a one-line fix:
+
+| Check | Finds |
+|---|---|
+| `reach` | Floods the walkable spots (1.8 blocks of headroom over a floor, steps up to 0.6, stairs, 1-block jumps, drops up to `max_drop`, 3 by default) from the start: walkable places nobody reaches, with their size, the nearest reached floor and the step up to it, and what in them says players are meant to go there (stair steps, ladders, doors, containers, furniture players use); traps players drop into and can't leave without a double jump, with the lowest way out. Roofs, wall tops and canopies nobody needs are counted, not listed. Nobody walks on furniture: its collision cells are no floor |
+| `stairs` | Staircases (stairs chained up and forward, side by side when wide, winding ones turning onto their next step) read as a player climbing them: a first step too high above the floor in front (stairs nobody can reach, up to 3 blocks; higher is an eave), a landing nobody reaches; on stairs climbed from their bottom, a top that climbs into a wall, under a ceiling or into mid-air (a warning when players can step down off its side) and steps without headroom; ladders leading nowhere; platforms reached only by jumping a 1-block step |
+| `obstruction` | Ways narrower than `width` (2 by default) because of furniture or a free-standing post, measured across each reached spot with and without the movable things, on the whole floor and on the paving alone (a road's own width, its grass verges aside), when no side is left wide enough to pass (rows of posts, a rope line, are left alone); one-column furniture standing in a road rather than at its edge; full collision cells next to where players walk that the model barely covers (a pole, an arm), grouped by type: one fix in the definition |
+| `embedded` | Furniture models going into blocks at their root's level and above, element by element against each block's collision boxes (the shortest move that parts them), with the direction to move; floor furniture whose collision cell is walled in by blocks on three sides and above (put into a wall or a planter); and the floating and hanging of the `furniture` check |
+| `clutter` | The same furniture placed twice on one spot; seats and used pieces with a front of one family (the same id, or one with a variant: `bench`, `bench_oak`, `park_bench`) heaped within a few blocks at random angles (rows, facing pairs, back-to-back pairs, rings around a focus, staggered layouts turned alike and grids are patterns); seats whose sitter's legs go into a wall or a tall piece |
+| `surface` | The ground's top blocks against their slope: flat, gentle (1-block steps), steep, and the vertical faces a drop of 2 or more bares. `surface_rules` say what each slope allows or denies (`{slope: flat, deny: ["stone", "#base_stone_overworld"]}`, `{slope: vertical, deny: ["grass_block"]}`: ids, `*` globs, `#tags`, natural ground only by default); without them a natural preset reports rock bared on flat tops where most flat tops around are soil, and grass blocks below a drop's top |
 
 With a [furniture plugin](../developers/furniture.md), it reads furniture and display models as the boxes of their
 elements (from the server's resource packs, `resources.packs` in the config) and also finds:
@@ -33,12 +45,49 @@ elements (from the server's resource packs, `resources.packs` in the config) and
 |---|---|
 | `collision` | Furniture models players walk into (above their knees, under their head) where the furniture has no collision cell, with the footprint offsets to add (front facing north) |
 | `overlaps` | Furniture models going into each other or into a display's model by more than 0.1 block (displays not saved with the world, flat ones and world objects' are left out) |
-| `furniture` | Besides models inside walls and fronts facing a wall: floor furniture sunk into the blocks under it, hanging over air or water off an edge (a base spanning a gap is fine) or floating, and wall furniture bigger than the wall behind it |
+| `furniture` | Besides models inside walls: floor furniture sunk into the blocks under it, hanging over air or water off an edge (a base spanning a gap is fine) or floating, and wall furniture bigger than the wall behind it. Checks the gap to the visible tabletop under an object's feet, wall art overlapped by other sheets, fixtures or masonry, tall seat backs with only low collision, and hidden bottom slabs that can erase a floor face. Run with the pack loaded and inspect flagged views in the client |
+| `facing` | Floor furniture turned the wrong way, read from its model and its neighbours: the front of a used or two-faced piece straight into a wall; a seat with a back turned to the table beside it while it faces nothing, or facing a wall a block away; a seat looking past its table (a table top beside it, none ahead: a set modelled with its chairs facing its front, or a chair beside a table); a desk (a kneehole on its front) turning its back to the seat in front of it, unless seats face it from several sides (a table) or one sits at its front; a used piece whose front other furniture blocks while its back is free. Each finding says which way to turn it; `place_furniture {turn}` turns it where it stands |
 | `objects` | [World objects](../developers/world-objects.md) drawn along a line (cables, ropes) passing through blocks or models, or with an end touching no block, model nor other line |
+
+What a place shows besides its blocks is read as pieces: item and block displays, furniture, text displays (the plane
+their text is drawn on) and, with ModelEngine, its models (each bone's item model where the plugin draws it, NPCs of
+other plugins included). Three checks look at them:
+
+| Check | Finds |
+|---|---|
+| `duplicates` | The same thing shown twice: two pieces of one kind and size at one spot (a copy left behind by a generator run twice), with their entity ids; and one flat piece (a board, a sign, a text) twice side by side on one wall, apart or overlapping. Rows of three or more, tiles laid edge to edge and lengths of one line are patterns |
+| `sunk` | Displays and ModelEngine models going into solid blocks past a decal's flush (0.12), with how much of them is inside and which way to pull them (block displays laid flat over blocks are cladding, left out); flat hollow pieces on a wall framing nothing: a frame or a bracket whose middle shows only the wall |
+| `floating_models` | Displays, furniture and ModelEngine models nothing holds: no block, water surface nor piece touching them or within 0.5 under them (pieces touching each other count as one), with the drop to the floor. What is meant to fly: the scoreboard tag `floats` on its entity, or `allow_floating` globs of what it shows (`model <id>` for a ModelEngine model) |
+
+From viewpoints (`views`: `{eye, yaw, fov, label}`, an arrival point or a landmark's approach), two checks judge what
+players see; given views alone, from/to are optional:
+
+| Check | Finds |
+|---|---|
+| `occlusion` | How much of each of `heroes` (`{label, from, to, outline}`: everything in a box or a polygon; or `{label, model, near, radius}`: pieces showing that glob) the things in front hide, by ray from the eye, and what: blocks by material and extent, pieces by name and place. 10% hidden is a warning, 30% an error. Every view and hero's numbers are listed |
+| `spacing` | The angular extent of each of `groups` (`{label, from, to, outline}`: the cells along a wall) as seen (rays swept across them: what the eye meets first in a group, over the viewer's floor or `above`; `ignore` globs of the plain wall between them) and the angular gaps between neighbours, left to right, in degrees and blocks across the line of sight; unequal gaps are a finding with the blocks to move. Equal along a wall is not equal from the arrival |
 
 `list_furniture {audit: true}` checks the definitions themselves: each floor furniture's model against its footprint
 on an open floor, the floor cells players walk into it without a collision cell (and what part of each its model
 fills), and the footprint cells its model doesn't fill.
+
+## survey
+
+`survey` is level design QA for a whole area or map (up to 1024 x 1024 columns): every check a level designer needs,
+with a summary per kind and the worst findings of each (`limit`, worst first: errors, then by weight), each with its
+coordinates, severity and a one-line fix, and `snapshots` first-person views of the worst (one per kind first, from a
+reached spot that sees them). The reachability sweep runs once over the whole area: the box is read in tiles (`tile`,
+128 by default) and their walkable spots stitched into one graph flooded from `start` (the spawn, the entrances; by
+default the outdoor spots on the area's sides). The other checks run tile by tile with that answer, each finding kept
+by the tile whose columns hold it; find_defects' kinds run over the whole box. Reads are chunk snapshots on the main
+thread, the rest off it: a 280 x 330 lobby takes about 5 seconds, a 512 x 512 raid map about 25.
+
+Kinds: `reach`, `stairs`, `obstruction`, `embedded`, `clutter`, `surface`, `check`'s `facing`, `collision`, `overlaps`,
+`furniture`, `doors`, `objects`, `duplicates`, `sunk`, `floating_models` (with `allow_floating`) and `walk` (left out by default: `reach` covers it), and find_defects' `floating`,
+`floating_leaves`, `cut_trees`, `trees_in_builds`. `width`, `max_drop` and `surface_rules` are `check`'s. `format: json`
+returns `{box, seconds, tiles, reach, summary: {<kind>: {errors, warnings}}, findings: {<kind>: [{at, severity, text,
+hint}]}, notes}`. Give the box from at or under the ground to over the tallest build. Run it over every area before
+calling a place done, fix, and run it again.
 
 ## find_defects
 
@@ -123,6 +172,14 @@ Foreman has no furniture of its own. A furniture plugin can provide it by regist
 `remove_furniture`, and generated buildings are furnished with it. Notes in `catalog/furniture.yml` are shown to the
 AI next to each furniture id. [Display editing](displays.md#furniture) perfects the look of each furniture, its plugin
 keeping track of it.
+
+`place_furniture` says where a piece's front looks with `toward` (a point: a chair toward its table, a stall toward the
+street), `facing` (a side, a diagonal for 8-step furniture, or degrees clockwise from north) or `yaw`, the same bearing
+(0 = front north, 90 = east: the yaw of a player in front of it looking at it, which is not where a Minecraft yaw
+looks: that is half a turn off, the usual mistake). `{turn: [x, y, z], toward | facing | yaw, root?}` turns the
+furniture rooted there in place, the same furniture kept (its state, setup, a pasted copy's tags), its root moved to
+`root` when given: a two-block piece turned half round keeps its blocks with its root on its other end. Every placement
+and turn reports the `facing` check's findings about it and its neighbours.
 
 ## Limits
 

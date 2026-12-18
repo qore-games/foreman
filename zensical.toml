@@ -35,6 +35,7 @@ nav = [
     { "World objects" = "client/objects.md" },
     { "Panels and relations" = "client/panels.md" },
     { "Plugin messages and helpers" = "client/plugin-messages.md" },
+    { "Server list" = "client/servers.md" },
     { "Resource packs" = "client/resource-packs.md" },
     { "Keys and commands" = "client/keys-commands.md" },
   ] },

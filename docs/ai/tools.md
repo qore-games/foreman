@@ -20,6 +20,8 @@ Available on any server, to chats and to [outside agents](outside-agents.md).
 | `client_input` | Holds key bindings across ticks, in steps, as the player holding keys: walking, sprinting, sneaking, a double jump, a dash, holding use or attack (needs Commands) |
 | `client_wander` | Walks the player around like a bot, to random waypoints within a radius of where it starts, on safe ground, for a time; JSON: distance, waypoints reached, times stuck, jumps, final position (needs Commands). See [bots that move](testing.md#bots-that-move) |
 | `client_path` | Walks the player through given points in order (or round in a loop), skipping one it can't get closer to; JSON: each point reached or skipped and how long it took (needs Commands) |
+| `client_track` | Aims at an entity where this client draws it, every tick, holding keys or tapping one every so often: a perfect aimer for aim and hit-registration tests, leading a moving target for a projectile's speed if asked; JSON: ticks, ticks seen, taps, mean distance (needs Commands) |
+| `client_lag` | Simulates a slow connection: adds a round trip to the link to the server, half each way, every packet both ways (the server measures it as the player's ping), with optional jitter; stays until set to 0 or the client disconnects. Needs a server with Foreman giving the player `foreman.test` (needs Commands) |
 | `client_trace` | The client's own view, tick by tick: the player's position, velocity, ground and collision flags and pose, and nearby entities' boxes, optionally while holding keys; a summary line first (ticks on the ground and in the air, height range, each entity's feet range) (needs Commands) |
 | `client_record`, `client_replay` | Record what the player does (keys, look, hotbar slot, commands, path), saved with a test that replays it from where it started and says where its path left the recorded one (needs Commands). Players record with `/foreman-record <name>` and `/foreman-record stop`, or a key |
 | `client_stats` | A snapshot of the client: FPS, memory, graphics device, distances, rendered sections and entities, particles, ping, post effects, packs |
@@ -74,6 +76,40 @@ answers a line a step, and the lines around a failure. A test is saved by `name`
 | `packets_timeline` | Packets and bytes per time bucket, with the peaks |
 | `packets_stats` | The recording's numbers as compact JSON for reports: packets and bytes each way and per type, rates per second over time, silences from the server, keep-alives and the ping the server measured |
 | `packets_export` | Writes the recording to a file |
+
+### Replays (Flashback)
+
+Cinematic shots of a recorded session, through the [Flashback](https://modrinth.com/mod/flashback) replay mod. Flashback
+has no API, so these tools are made for one release of it: **Flashback 0.50.0 on Minecraft 26.3** (the 26.2 build has
+none). With another release they refuse and say which one they need; without Flashback only `flashback_status` is
+listed, to say so. Times are seconds (`t`, `at`, `start`, `end`) or replay ticks (`tick`, `start_tick`, `end_tick`,
+20 a second).
+
+| Tool | Does |
+|---|---|
+| `flashback_status` | Whether Flashback is there in the release the tools drive, whether it records, the open replay (time, length, paused, its keyframe tracks, the export range, the world clocks the client has: the day's and those datapack timelines read), the export running (frame of frames) or how the last one ended (its file and size), where replays are saved |
+| `flashback_record` | `start` records what the client receives, `stop` saves it as a replay (`name`, else the date) and returns its file and length, `cancel` throws it away (needs Commands) |
+| `flashback_replays` | The saved replays, newest first: name, file, length, date, size, world |
+| `flashback_open`, `flashback_close` | Open a replay in Flashback's editor and wait until it is loaded (the player leaves their world or server), leave it for the title screen (needs Commands) |
+| `flashback_seek` | Moves the replay to a time, waits until it is there and applies the camera keyframes; plays, pauses, or sets the playback speed (needs Commands) |
+| `flashback_camera` | Replaces the camera tracks with keyframes, one undo step in Flashback: fixed keys (the eye's `x`, `y`, `z`, then `yaw` and `pitch` or `look_at` a point) or keys following an entity (`follow` a UUID or a player's name, `view_offset` [right, up, behind] from where it faces, `part` head, body or root); `easing` per key (smooth, linear, ease_in, ease_out, ease_in_out, hold, hermite); `fov` keys an FOV track (needs Commands) |
+| `flashback_visibility` | What the replay shows in its editor and exports: HUD parts, name tags, entities, players, particles, sky, spectators, glowing outlines (`glow: false`: none, but on entities Flashback's entity menu forces to glow), and entities, their name tags or entity types hidden; without arguments, the current settings (needs Commands) |
+| `flashback_effects` | The post effects (full-screen shaders) the replay draws, as the recording client had them at each time: what is recorded now, set by hand, drawn. `set` replaces them for the whole replay (`[]` for none), `add` draws more on top of the recorded ones, `remove` takes ids out of those, `clear` goes back to the recorded ones alone; saved for the replay. Ids not declared by the loaded resource packs are named (needs Commands) |
+| `flashback_export` | Renders a range to a video frame by frame (`width`, `height`, `fps`, `container`, `codec`, `encoder`, `bitrate`, `audio`, `hud`, `ssaa`); `speed` below 1 is slow motion rendered frame by frame. Returns at once: the export holds the game until it ends, `flashback_status` shows its progress, then the file. Relative `output` paths go to `<game dir>/flashback/exports` (needs Commands) |
+
+Post effects in replays: Flashback records the server's post effects (26.3's `/posteffect`, a plugin's full-screen
+looks) but doesn't play them back. Foreman does, at their time, in the editor and in exports (Flashback's own export
+window too), and writes the ones the client has into every snapshot of a recording, so a replay shows them from its
+first tick and after a seek. A replay recorded without Foreman (or before this) only has the changes made while it
+recorded: `flashback_effects` `set` gives its start what it lacks. A post effect is drawn only when a loaded resource
+pack declares it: a server's pack, sent as the player joined, may not be there in the replay, so load the same pack
+as one of the client's own. World clocks and their timelines (26.x environment attributes) replay as recorded:
+`flashback_status` lists the clocks.
+
+A shot, start to end: `flashback_record` `start`, play (or drive the player), `stop`; `flashback_open` the replay;
+`flashback_camera` with a few keys; `flashback_seek` to a key and `client_screenshot` with `hide_hud` (F1 hides the
+editor) to check the framing; `flashback_visibility` for what shouldn't show (`glow: false` for outlines the recording
+player saw); `flashback_export`, then `flashback_status` until it says the file is done.
 
 ### HUD
 
@@ -139,7 +175,7 @@ runs with `server_command` (or `worldedit`).
 | Group | Tools |
 |---|---|
 | Inspect | `get_context`, `read_style_guide`, `scan_area`, `read_blocks`, `find_blocks`, `render`, `world_profile`, `set_mark` (`add`: one more box, an asset's [parts](../server/assets.md#assets-in-parts); `anchor`: where its pastes land, [anchors](../server/assets.md#anchors)), `diff_regions` (a box against its copy: [checking a copy](../server/assets.md#checking-a-copy)) |
-| Quality | `check`, `find_defects` (map QA of a whole map: floating blocks and leaves, cut trees, trees in builds, floating furniture: [find_defects](../server/world-tools.md#find_defects)), `look`, `measure_site`, `claim`, `check_layout` (points and areas against the types plugins declare: [layout types](../server/world-context.md#layout-types)), `lock_area` and `unlock_area` (others' edits refused inside an area while you build in it: [locks](../server/world-context.md#locks)) |
+| Quality | `check` (with `views`: what hides the hero pieces from an arrival point, and the angular gaps between groups seen from it: [check](../server/world-tools.md#check)), `survey` (every level design check over a whole map, tiled: reachability from the spawn, stairs, obstructions, furniture in blocks, clutter, surfaces, duplicated, sunk and floating displays and models, with fixes and snapshots: [survey](../server/world-tools.md#survey)), `find_defects` (map QA of a whole map: floating blocks and leaves, cut trees, trees in builds, floating furniture: [find_defects](../server/world-tools.md#find_defects)), `look`, `measure_site`, `claim`, `check_layout` (points and areas against the types plugins declare: [layout types](../server/world-context.md#layout-types)), `lock_area` and `unlock_area` (others' edits refused inside an area while you build in it: [locks](../server/world-context.md#locks)) |
 | Edit | `edit`, `worldedit` (any WorldEdit command on a box, undoable), `transform_region`, `undo` (`changes`: those changes alone, by id; else your history's last ones, or `player`: one of your agents' histories), `history` (with each change's id; `agents`: your agents' too; `format: json` for programs): [undo](../server/world-tools.md#undo) |
 | Terrain | `foundation`, `blend_terrain`, `smooth_terrain`, `make_ground`, `grade`, `build_path`, `make_fields` |
 | Buildings | `build_structure`, `demolish`, `list_styles`, `points` (with their `data`), `layout_types` (the point and area types plugins declare, with their fields) |

@@ -117,6 +117,16 @@ moved the player more than two blocks (a teleport, a setback). `client_input` wi
 
 Several bots are several clients, each running its own test at the same time: a script or launcher starts them.
 
+### Aim and a slow link
+
+`client_track` (`entity`, `ms`, `part`, `keys`, `tap`, `tap_every_ms`, `lead_mps`) turns the camera to an entity where
+this client draws it, every tick, while it holds or taps keys: a perfect aimer. Shots then go where the player saw the
+target, so a server's hit registration can be measured: what share of them it counts as hits. `lead_mps` aims ahead of a
+moving target by a projectile's flight time. `client_lag` (`ping_ms`, `jitter_ms`) slows this client's link, half the
+round trip each way on every packet, keep-alives included, so the server sees a far player's ping: run the same test at
+0, 50, 100 and 150 ms to see what lag does to it (and a server's lag compensation fix it). It stays until set to 0 or a
+disconnect, and needs the server's opt-in like test network profiles.
+
 ### What the network numbers mean
 
 `packets_stats` reads the recording as JSON: packets and bytes on the wire each way and per type, per-second rates and
