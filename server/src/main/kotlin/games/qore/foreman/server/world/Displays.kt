@@ -20,7 +20,11 @@ object Displays {
      * What the client needs to draw one display: read on the main thread, baked later. [saved]: it is saved with the
      * world (a plugin's derived parts, made again when they load, aren't). [data]: what of its item picks the models.
      */
-    class Entry(val id: UUID, val pose: Matrix4d, val item: String?, val block: BlockData?, val saved: Boolean = true, val data: ModelData = ModelData.NONE)
+    class Entry(
+        val id: UUID, val pose: Matrix4d, val item: String?, val block: BlockData?, val saved: Boolean = true, val data: ModelData = ModelData.NONE,
+        /** The item display transform it draws its item with (fixed, head, none…). */
+        val context: ItemDisplay.ItemDisplayTransform = ItemDisplay.ItemDisplayTransform.FIXED,
+    )
 
     /** A display baked in world coordinates: [what] it shows (an item model, a block). */
     class Shown(val id: UUID, val baked: Baked, val what: String = "", val saved: Boolean = true)
@@ -49,7 +53,7 @@ object Displays {
                 val meta = stack.itemMeta
                 val model = if (meta != null && meta.hasItemModel()) meta.itemModel.toString() else stack.type.key.toString()
                 // ItemDisplayRenderer turns the item half a turn before rendering it with its display context.
-                Entry(e.uniqueId, pose.rotateY(Math.PI), model, null, e.isPersistent, ModelData.of(meta))
+                Entry(e.uniqueId, pose.rotateY(Math.PI), model, null, e.isPersistent, ModelData.of(meta), e.itemDisplayTransform)
             }
 
             is BlockDisplay -> Entry(e.uniqueId, pose, null, e.block, e.isPersistent)
@@ -60,10 +64,17 @@ object Displays {
     /** Bakes [entries] to world quads. Off the main thread is fine. */
     fun bake(entries: List<Entry>): List<Shown> = entries.mapNotNull { e ->
         when {
-            e.item != null -> Models.item(e.item, e.data)?.let { m -> Shown(e.id, m.baked.transformed(Matrix4d(e.pose).mul(m.fixed)), e.item, e.saved) }
+            e.item != null -> Models.item(e.item, e.data)?.let { m -> Shown(e.id, m.baked.transformed(Matrix4d(e.pose).mul(transform(m, e.context))), e.item, e.saved) }
             e.block != null -> Shown(e.id, Models.block(e.block).transformed(e.pose), e.block.material.key.toString(), e.saved)
             else -> null
         }?.takeIf { !it.baked.empty }
+    }
+
+    /** The display transform [context] puts an item model through: its own (fixed, head), none's, or fixed's for the rest. */
+    private fun transform(m: Models.ItemModel, context: ItemDisplay.ItemDisplayTransform): Matrix4d = when (context) {
+        ItemDisplay.ItemDisplayTransform.NONE -> Matrix4d().translate(-0.5, -0.5, -0.5)
+        ItemDisplay.ItemDisplayTransform.HEAD -> m.head
+        else -> m.fixed
     }
 
     /**

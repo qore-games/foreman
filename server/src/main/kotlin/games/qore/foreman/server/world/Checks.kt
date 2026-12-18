@@ -20,11 +20,25 @@ import kotlin.math.roundToInt
  * with coordinates. Each check is independent; [ALL] runs them all.
  */
 object Checks {
-    val ALL = listOf("walk", "doors", "ground", "terrain", "roads", "furniture", "collision", "overlaps", "objects", "floating", "claims")
+    val ALL = listOf(
+        "walk", "doors", "ground", "terrain", "roads", "furniture", "facing", "collision", "overlaps", "objects", "floating", "claims",
+        "reach", "stairs", "obstruction", "embedded", "clutter", "surface", "duplicates", "sunk", "floating_models",
+    )
+
+    /** The checks from viewpoints, run by the check tool when it is given views. */
+    val SIGHT = listOf("occlusion", "spacing")
 
     enum class Severity { ERROR, WARNING }
 
-    class Issue(val check: String, val severity: Severity, val x: Int, val y: Int, val z: Int, val text: String) {
+    /**
+     * A finding: [hint] the one-line fix when [text] doesn't end with it, [weight] how bad it is among its check's (bigger:
+     * worse). Findings with one [key] count the same thing in several places (a survey's tiles): their counts, the number
+     * [text] starts with and their [weight], add up.
+     */
+    class Issue(
+        val check: String, val severity: Severity, val x: Int, val y: Int, val z: Int, val text: String,
+        val hint: String? = null, val weight: Double = 0.0, val key: String? = null,
+    ) {
         fun at() = "[$x, $y, $z]"
     }
 
@@ -39,7 +53,24 @@ object Checks {
         val roads: (Material) -> Boolean = DEFAULT_ROADS,
         val maxGrade: Double = 0.5,
         val claims: List<games.qore.foreman.server.world.Area> = emptyList(),
-    )
+        /** The narrowest way players need (obstruction). */
+        val width: Int = 2,
+        /** Surface rules; null: the natural preset. */
+        val surfaceRules: List<Surfaces.Rule>? = null,
+        /** The highest drop players take on their way (reach). */
+        val maxDrop: Double = 3.0,
+        /**
+         * A tile of a larger survey: whether the spot whose feet are at x, y, z is reached from the start ([reached]) and
+         * leads back to it ([back]) in the whole map's sweep; findings kept at positions in its [core] columns.
+         */
+        val reached: ((Int, Int, Int) -> Boolean)? = null,
+        val back: ((Int, Int, Int) -> Boolean)? = null,
+        val core: Box? = null,
+        /** What may hang in the air (floating_models): globs of what pieces show. */
+        val allowFloating: List<String> = emptyList(),
+    ) {
+        fun inside(x: Int, z: Int) = core == null || (x in core.min.x()..core.max.x() && z in core.min.z()..core.max.z())
+    }
 
     /** A 1-block step a player has to jump: [at] is the lower spot, [toward] the way up. */
     class Step(val at: BlockVector3, val toward: BlockFace)
@@ -97,18 +128,27 @@ object Checks {
      */
     fun run(
         grid: Grid, furniture: List<Furniture.Placed>, shown: List<Displays.Shown>, checks: Set<String>, options: Options,
-        lines: List<ModelChecks.Line> = emptyList(), objectDisplays: Set<java.util.UUID> = emptySet(),
+        lines: List<ModelChecks.Line> = emptyList(), objectDisplays: Set<java.util.UUID> = emptySet(), extras: Scene.Extras = Scene.Extras.NONE,
     ): Report {
         val issues = ArrayList<Issue>()
         val notes = ArrayList<String>()
         val hinges = ArrayList<Pair<BlockVector3, Door.Hinge>>()
         val steps = ArrayList<Step>()
-        val walk = Walk(grid)
+        grid.doorways = Furniture.doorways(furniture)
+        val walk = Walk(grid, Furniture.props(furniture))
         val terrain = Terrain(grid)
         val structures = structures(grid, terrain, walk)
         val visuals = shown.associate { it.id to it.baked }
         val barriers = HashMap<Long, Furniture.Placed>()
         furniture.forEach { f -> f.cells.forEach { c -> barriers[cellKey(c.x(), c.y(), c.z())] = f } }
+        // The reachability sweep of this grid alone, when no survey gives the whole map's.
+        val sweep by lazy {
+            val g = LevelChecks.graph(grid, walk, furniture)
+            val seeds = if (options.seeds.isNotEmpty()) options.seeds.mapNotNull { g.nearest(it.x(), it.y(), it.z()) }
+            else Reach.border(g, grid.box.min.x(), grid.box.min.z(), grid.box.max.x(), grid.box.max.z())
+            Reach.sweep(g, seeds, options.maxDrop)
+        }
+        val reachedAt = options.reached ?: { x: Int, y: Int, z: Int -> sweep.graph.find(x, y, z)?.let { sweep.reached[it] } ?: false }
 
         if ("walk" in checks) walk(grid, walk, furniture, visuals, options, issues, notes, steps)
         if ("doors" in checks) doors(grid, walk, furniture, visuals, barriers, issues, hinges)
@@ -119,16 +159,54 @@ object Checks {
             furniture(grid, furniture, visuals, issues)
             ModelChecks.standing(grid, furniture, visuals, issues)
             ModelChecks.decals(grid, furniture, visuals, issues)
+            FinishChecks.check(grid, furniture, visuals, issues)
         }
+        if ("facing" in checks) facing(grid, furniture, visuals, issues)
         if ("collision" in checks) ModelChecks.collision(walk, furniture, visuals, issues)
         if ("overlaps" in checks) ModelChecks.overlaps(furniture, shown, objectDisplays, issues)
         if ("objects" in checks) ModelChecks.lines(grid, lines, furniture, shown, objectDisplays, issues)
         if ("floating" in checks) floating(grid, issues)
         if ("claims" in checks) claims(grid.box, options.claims, issues)
-        return Report(grid.box, issues, structures, notes, hinges, steps)
+        if ("reach" in checks && options.reached == null) {
+            val counts = Reach.Counts()
+            issues += Reach.issues(sweep, counts = counts)
+            if (counts.tops > 0) notes += "reach: ${counts.tops} places nobody reaches nor needs to (roofs, wall tops, canopies: ${counts.topSpots} spots) left out."
+        }
+        if ("stairs" in checks) LevelChecks.stairs(grid, walk, reachedAt, issues)
+        if ("obstruction" in checks) LevelChecks.obstruction(grid, walk, furniture, visuals, reachedAt, options.width, issues)
+        if ("embedded" in checks) {
+            Embedded.check(grid, furniture, visuals, issues)
+            val standing = ArrayList<Issue>()
+            ModelChecks.standing(grid, furniture, visuals, standing)
+            issues += standing.map { Issue("embedded", it.severity, it.x, it.y, it.z, it.text, it.hint, 1.0) }
+        }
+        if ("clutter" in checks) LevelChecks.clutter(grid, furniture, visuals, issues)
+        val scene by lazy { Scene.pieces(shown, furniture, extras, objectDisplays) }
+        if ("duplicates" in checks) SceneChecks.duplicates(scene, issues)
+        if ("sunk" in checks) SceneChecks.sunk(grid, scene, furniture, issues)
+        if ("floating_models" in checks) SceneChecks.floating(grid, scene, furniture, issues, allow = options.allowFloating)
+        if ("surface" in checks) options.core.let { c ->
+            if (c == null) LevelChecks.surface(grid, options.surfaceRules, issues)
+            else LevelChecks.surface(grid, options.surfaceRules, issues, c.min.x(), c.min.z(), c.max.x(), c.max.z())
+        }
+        // One finding once (furniture and embedded share the standing checks), inside the tile when a survey asks.
+        val kept = issues.filter { options.inside(it.x, it.z) }.distinctBy { "${it.x},${it.y},${it.z} ${it.text}" }
+        return Report(grid.box, kept, structures, notes, hinges, steps)
     }
 
     fun cellKey(x: Int, y: Int, z: Int) = (x.toLong() and 0x3ffffff shl 38) or ((y.toLong() and 0xfff) shl 26) or (z.toLong() and 0x3ffffff)
+
+    /**
+     * What the mod is sent of [issues] to draw over the world: the worst first (errors, then the heaviest), at most
+     * [OVERLAY_MAX] of them. A plugin message is one packet: a survey of a whole map finds far more findings than fit
+     * in one (Bukkit refuses over 32 766 bytes, a client takes 1 MiB at most), and nobody reads a thousand markers.
+     */
+    fun overlay(issues: List<Issue>): List<Issue> =
+        if (issues.size <= OVERLAY_MAX) issues
+        else issues.sortedWith(compareBy<Issue> { it.severity }.thenByDescending { it.weight }).take(OVERLAY_MAX)
+
+    /** Findings the mod is sent at most ([overlay]): about 20 KB of message, under every limit. */
+    const val OVERLAY_MAX = 150
 
     // ---- Structures ---------------------------------------------------------------------------------------------
 
@@ -198,16 +276,19 @@ object Checks {
         grid: Grid, walk: Walk, furniture: List<Furniture.Placed>, visuals: Map<java.util.UUID, Baked>, options: Options,
         issues: MutableList<Issue>, notes: MutableList<String>, steps: MutableList<Step>,
     ) {
-        val seeds = if (options.seeds.isNotEmpty()) options.seeds.mapNotNull { walk.nearest(it.x(), it.y(), it.z(), 4) } else walk.border()
-        if (seeds.isEmpty()) {
+        val n = walk.nodes
+        val global = options.reached
+        // In a survey's tile: the spots the whole map's sweep reached, those on the tile's sides as where players come in.
+        val seeds = if (global != null) n.indices.filter { i -> global(n[i].x, n[i].y, n[i].z) && n[i].let { a -> a.x == grid.box.min.x() || a.x == grid.box.max.x() || a.z == grid.box.min.z() || a.z == grid.box.max.z() } }
+        else if (options.seeds.isNotEmpty()) options.seeds.mapNotNull { walk.nearest(it.x(), it.y(), it.z(), 4) } else walk.border()
+        if (seeds.isEmpty() && global == null) {
             issues += Issue("walk", Severity.ERROR, grid.box.min.x(), grid.box.min.y(), grid.box.min.z(), "No outdoor standing spot on the box's sides to start from: grow the box past the build or pass `from`")
             return
         }
-        notes += "Walked from ${if (options.seeds.isNotEmpty()) "${seeds.size} start point(s)" else "${seeds.size} outdoor spots on the box's sides"}: ${walk.nodes.size} standing spots."
-        val all = walk.reach(seeds)
+        if (global == null) notes += "Walked from ${if (options.seeds.isNotEmpty()) "${seeds.size} start point(s)" else "${seeds.size} outdoor spots on the box's sides"}: ${walk.nodes.size} standing spots."
+        val all = if (global != null) BooleanArray(n.size) { global(n[it].x, n[it].y, n[it].z) } else walk.reach(seeds)
         val walking = walk.reach(seeds, setOf(Walk.Move.WALK, Walk.Move.FALL))
-        val back = walk.reachBack(seeds)
-        val n = walk.nodes
+        val back = options.back?.let { b -> BooleanArray(n.size) { b(n[it].x, n[it].y, n[it].z) } } ?: walk.reachBack(seeds)
 
         // Rooms and terrain nobody can get to. Air pockets inside the ground are their own problem.
         val surface = HashMap<Long, Int>()
@@ -662,21 +743,33 @@ object Checks {
                     )
                 }
             }
-            // Front against a wall: the cells in front of its footprint are full blocks.
-            val front = front(f.yaw)
-            val cells = f.cells.ifEmpty { listOf(BlockVector3.at(f.x, f.y, f.z)) }
-            val ahead = cells.map { BlockVector3.at(it.x() + front.modX, it.y(), it.z() + front.modZ) }.filter { c -> cells.none { it == c } }
-            // Other furniture in front (a chair at a table) is fine: only real walls count.
-            if (ahead.isNotEmpty() && ahead.all { grid.shape(it.x(), it.y(), it.z()).full && grid.type(it.x(), it.y(), it.z()) != Material.BARRIER }) {
-                issues += Issue("furniture", Severity.WARNING, f.x, f.y, f.z, "${f.id} faces ${front.name.lowercase()} straight into a wall: check its facing (place_furniture `facing`)")
-            }
+        }
+    }
+
+    /** Floor furniture turned the wrong way ([Facing]), its models read from [visuals]. */
+    private fun facing(grid: Grid, furniture: List<Furniture.Placed>, visuals: Map<java.util.UUID, Baked>, issues: MutableList<Issue>) {
+        val blocks = object : Facing.World {
+            override fun full(x: Int, y: Int, z: Int) = grid.inside(x, y, z) && grid.shape(x, y, z).full && grid.type(x, y, z) != Material.BARRIER
+        }
+        fun boxes(f: Furniture.Placed) = visuals[f.entity]?.solids?.map { doubleArrayOf(it.min.x, it.min.y, it.min.z) to doubleArrayOf(it.max.x, it.max.y, it.max.z) }
+        val looks = object : Facing.Looks {
+            override fun top(f: Furniture.Placed) = visuals[f.entity]?.let { it.max.y - f.y }
+            override fun twoFaced(f: Furniture.Placed) = boxes(f)?.let { Facing.twoFaced(it, Facing.front(f.yaw)) } ?: false
+            override fun kneehole(f: Furniture.Placed) = boxes(f)?.let { Facing.kneehole(it, Facing.front(f.yaw), f.y.toDouble()) } ?: false
+
+            // Flat elements (0.35 thick at most, 0.12 square blocks or more): a table's top.
+            override fun tops(f: Furniture.Placed) = visuals[f.entity]?.solids.orEmpty()
+                .filter { it.max.y - it.min.y <= 0.35 && (it.max.x - it.min.x) * (it.max.z - it.min.z) >= 0.12 }
+                .map { doubleArrayOf(it.min.x, it.min.z, it.max.x, it.max.z, it.max.y) }
+        }
+        for (finding in Facing.check(blocks, furniture, looks)) {
+            val f = finding.at
+            issues += Issue("facing", Severity.WARNING, f.x, f.y, f.z, finding.text + " (place_furniture `facing`/`toward`)")
         }
     }
 
     /** The side furniture placed with this yaw shows its front to: toward the player who placed it. */
-    fun front(yaw: Float): BlockFace = when (Math.floorMod(Math.round(yaw / 90f), 4)) {
-        0 -> BlockFace.NORTH; 1 -> BlockFace.EAST; 2 -> BlockFace.SOUTH; else -> BlockFace.WEST
-    }
+    fun front(yaw: Float): BlockFace = Facing.front(yaw)
 
     // ---- Floating blocks ------------------------------------------------------------------------------------------
 

@@ -14,9 +14,10 @@ import kotlin.math.floor
  * A node is a standing spot (a column and the y of the feet block) with a floor height, 1.8 blocks of headroom and a
  * kind (ground, water, ladder). Moves are 4-way: a step up to 0.6 (slabs, carpets) is walked, a bottom stairs block is
  * walked up from any side but its back, up to 1.25 needs a jump, drops of any height are allowed (falls over 3 hurt).
- * Doors, gates and trapdoors count as open.
+ * Doors, gates and trapdoors count as open. Nobody walks on furniture: its collision cells ([props], by
+ * [Checks.cellKey]) are no floor.
  */
-class Walk(val grid: Grid) {
+class Walk(val grid: Grid, private val props: Set<Long> = emptySet()) {
     enum class Kind { GROUND, WATER, CLIMB }
     enum class Move { WALK, JUMP, FALL }
 
@@ -68,10 +69,10 @@ class Walk(val grid: Grid) {
                 Blocks.isLiquid(type) -> { floor = y.toDouble(); kind = Kind.WATER }
                 Grid.isClimbable(type) -> { floor = y.toDouble(); kind = Kind.CLIMB }
                 // Not on furniture, props or railings: nobody is meant to walk on a sofa, a barrel or a balustrade.
-                below.top in 0.75..1.0 && !isProp(on) -> { floor = y - 1 + below.top; kind = Kind.GROUND }
+                below.top in 0.75..1.0 && !isProp(on) && Checks.cellKey(x, y - 1, z) !in props -> { floor = y - 1 + below.top; kind = Kind.GROUND }
                 else -> return null
             }
-        } else if (feet.top <= 0.75 && feet.bottom < 0.01) {
+        } else if (feet.top <= 0.75 && feet.bottom < 0.01 && Checks.cellKey(x, y, z) !in props) {
             floor = y + feet.top
             kind = Kind.GROUND
             on = type
@@ -143,6 +144,8 @@ class Walk(val grid: Grid) {
             val stairs = t.stairs != null && rise <= 1.0 + 1e-3 && face != t.stairs.oppositeFace
             if (rise <= limit + 1e-3 || stairs) return if (limit > 0.6 || rise <= 0.6 + 1e-3 || stairs) Move.WALK else Move.JUMP
             if (rise <= 1.25 + 1e-3 && clear(s.x, s.z, s.floor, t.floor + 1.8)) return Move.JUMP
+            // A stairs block's front half is a 1-block jump from a floor up to 1.5 under its top (a slab before it).
+            if (t.stairs != null && face != t.stairs.oppositeFace && rise <= 1.5 + 1e-3 && clear(s.x, s.z, s.floor, t.floor + 1.3)) return Move.JUMP
             return null
         }
         // Down or level: the player moves over at their own height, then falls.
@@ -222,7 +225,7 @@ class Walk(val grid: Grid) {
         private val EMPTY = IntArray(0)
 
         /** Furniture, containers, railings and other things stood on only by climbing them. */
-        fun isProp(m: Material) = m == Material.BARRIER || Grid.isContainer(m) || m == Material.IRON_BARS || m.name.endsWith("_PANE") ||
+        fun isProp(m: Material) = m == Material.BARRIER || Grid.isContainer(m) || m.name.endsWith("_BARS") || m.name.endsWith("_PANE") ||
             m == Material.BOOKSHELF || m == Material.CAULDRON || m == Material.LECTERN || m.name.endsWith("ANVIL") ||
             m == Material.CRAFTING_TABLE || m == Material.IRON_BLOCK || m == Material.SMOKER || m == Material.SEA_LANTERN
         val FACES = listOf(BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST)

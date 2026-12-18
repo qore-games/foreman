@@ -26,6 +26,7 @@ import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.event.player.PlayerRegisterChannelEvent
 import org.bukkit.scheduler.BukkitTask
 import java.io.File
+import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.logging.Level
@@ -34,7 +35,7 @@ import java.util.logging.Level
  * The `foreman:bridge` plugin channel to the foreman client mod, whose AI runs on the builder's computer.
  *
  * S2C: `hello` (MCP URL and the player's token with the MCP server, `relay` with the relay, `test`: whether they have
- * `foreman.test` and testing is on, `features`: the server's), `denied` in its place (`permission`: the one they lack),
+ * `foreman.test` and testing is on, `features`: the server's, `port` and `server`: its game port and folder name), `denied` in its place (`permission`: the one they lack),
  * `world`, `areas`, `points`, `instances`, `layout` (the declared point and area types; on subscribe and when they change), `issues` (after each check), `change`
  * (after each modifying tool call), and to a player subscribed to `objects` (an editor showing them) `object_kinds` (on
  * subscribe and when they change) and `objects` (those near them, when they change: looked at every second, at once
@@ -150,6 +151,9 @@ class Bridge(private val plugin: Foreman) : Listener {
             // What the server offers, for the hub.
             add("features", JsonArray().apply { Feature.entries.filter { plugin.features[it] }.forEach { add(it.key) } })
             addProperty("version", 1)
+            // Which server this is, for the mod's server list: its game port and its folder's name.
+            addProperty("port", Bukkit.getPort())
+            addProperty("server", Path.of("").toAbsolutePath().fileName?.toString().orEmpty())
             // The panels protocol: the mod answers with its own hello (what it draws).
             if (panels != null) addProperty("panels_version", PanelFeed.VERSION)
             addWorld(player.world)
@@ -272,7 +276,7 @@ class Bridge(private val plugin: Foreman) : Listener {
             addWorld(world)
             add("box", box(box))
             add("issues", JsonArray().apply {
-                issues.forEach { i ->
+                games.qore.foreman.server.world.Checks.overlay(issues).forEach { i ->
                     add(JsonObject().apply {
                         addProperty("check", i.check)
                         addProperty("severity", if (i.severity == games.qore.foreman.server.world.Checks.Severity.ERROR) "error" else "warning")

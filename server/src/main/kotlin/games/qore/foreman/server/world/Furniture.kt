@@ -32,13 +32,27 @@ object Furniture {
         val id: String, val x: Int, val y: Int, val z: Int, val yaw: Float, val state: String,
         val cells: List<BlockVector3> = emptyList(), val interactive: Boolean = false, val entity: UUID? = null, val handle: UUID? = null,
         val surfaces: Set<String> = emptySet(),
+        /** Players sit on it ([FurnitureType.seats]) */
+        val seat: Boolean = false,
+        /** Its rotation steps (4 or 8): a 4-step piece placed with a diagonal yaw faces the side the yaw rounds to */
+        val rotations: Int = 4,
+        /** Where players sit on it ([FurnitureType.seats]): x, y, z from its root block, unrotated (front facing north) */
+        val seatOffsets: List<DoubleArray> = emptyList(),
+        /** Players open it to pass ([FurnitureType.opens]): its cells are a doorway */
+        val opens: Boolean = false,
     )
 
     /** Main thread. */
-    fun of(p: PlacedFurniture) = Placed(
-        p.type, p.x, p.y, p.z, p.yaw, p.state, p.cells.map { BlockVector3.at(it.blockX, it.blockY, it.blockZ) }, p.interactive, p.entity, p.handle,
-        runCatching { provider?.type(p.type)?.surfaces() }.getOrNull().orEmpty(),
-    )
+    fun of(p: PlacedFurniture): Placed {
+        val type = runCatching { provider?.type(p.type) }.getOrNull()
+        val seats = runCatching { type?.seats() }.getOrNull().orEmpty()
+        return Placed(
+            p.type, p.x, p.y, p.z, p.yaw, p.state, p.cells.map { BlockVector3.at(it.blockX, it.blockY, it.blockZ) }, p.interactive, p.entity, p.handle,
+            runCatching { type?.surfaces() }.getOrNull().orEmpty(), seats.isNotEmpty(),
+            runCatching { type?.rotations() }.getOrNull() ?: 4, seats.map { doubleArrayOf(it.x, it.y, it.z) },
+            runCatching { type?.opens() }.getOrNull() ?: false,
+        )
+    }
 
     /**
      * Off the main thread: loads the chunks of [box] with their entities and waits until they are in (entities load
@@ -56,6 +70,12 @@ object Furniture {
         for (cx in (box.min.x() shr 4)..(box.max.x() shr 4)) for (cz in (box.min.z() shr 4)..(box.max.z() shr 4)) world.getChunkAt(cx, cz).entities
         return provider.find(world, bounds(box)).filter { it.world == world && box.contains(it.x, it.y, it.z) }.map(::of)
     }
+
+    /** The collision cells of the doors and gates among [placed] ([Placed.opens]), by [Checks.cellKey]: walked through. */
+    fun doorways(placed: List<Placed>): Set<Long> = placed.filter { it.opens }.flatMap { f -> f.cells.map { Checks.cellKey(it.x(), it.y(), it.z()) } }.toSet()
+
+    /** The collision cells of [placed] but its doors and gates, by [Checks.cellKey]: nobody walks on them. */
+    fun props(placed: List<Placed>): Set<Long> = placed.filter { !it.opens }.flatMap { f -> f.cells.map { Checks.cellKey(it.x(), it.y(), it.z()) } }.toSet()
 
     fun describe(placed: List<Placed>): String =
         if (placed.isEmpty()) "" else "Furniture (root block, yaw, state):\n" + placed.joinToString("\n") {
@@ -110,6 +130,23 @@ object Furniture {
             val handle = f.handle ?: return@forEach
             if (provider.remove(world, handle)) change.removedFurniture += Change.RemovedFurniture(f.id, Location(world, f.x.toDouble(), f.y.toDouble(), f.z.toDouble()), f.yaw, f.state, handle)
         }
+    }
+
+    /**
+     * Turns [f] to [yaw] with its root on [root] through its provider, the same furniture kept (its state, setup and a
+     * pasted copy's tags), recorded in [change]: undo turns it back. Null when the provider can't turn furniture; throws
+     * IllegalStateException saying why when refused. Main thread.
+     */
+    fun turn(world: World, f: Placed, root: BlockVector3, yaw: Float, change: Change): Placed? {
+        val provider = require()
+        val handle = f.handle ?: return null
+        val placed = provider.turn(world, current(handle), yaw, Location(world, root.x().toDouble(), root.y().toDouble(), root.z().toDouble())) ?: return null
+        replaced(handle, placed.handle)
+        val back = Location(world, f.x.toDouble(), f.y.toDouble(), f.z.toDouble())
+        change.restores += Runnable { runCatching { provider.turn(world, current(placed.handle), f.yaw, back) } }
+        change.touch(Box(root, root))
+        change.touch(BlockVector3.at(f.x, f.y, f.z).let { Box(it, it) })
+        return of(placed)
     }
 
     /** Places [f] again rooted at [at] with [yaw] (floor furniture). Main thread. */

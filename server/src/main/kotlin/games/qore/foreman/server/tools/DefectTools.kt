@@ -13,6 +13,7 @@ import games.qore.foreman.server.mcp.ToolResult
 import games.qore.foreman.server.mcp.schema
 import games.qore.foreman.server.world.Blocks
 import games.qore.foreman.server.world.Box
+import games.qore.foreman.server.world.Checks
 import games.qore.foreman.server.world.DefectGrid
 import games.qore.foreman.server.world.Defects
 import games.qore.foreman.server.world.Edits
@@ -160,6 +161,41 @@ object DefectTools {
         else if (wanted.any { it.fixable }) out.appendLine().appendLine("fix=true removes the ${wanted.count { it.fixable }} findings marked fixable (one undo step).")
         if (wanted.isEmpty()) out.appendLine("No defect found.")
         return ToolResult.text(out.toString())
+    }
+
+    /**
+     * The findings of [kinds] in [box] as check issues, for `survey`: what find_defects lists, with a fix hint each.
+     * Null when the box's bottom isn't at or under the ground (most blocks held by nothing).
+     */
+    fun issues(plugin: Foreman, world: World, box: Box, kinds: Set<String>): List<Checks.Issue>? {
+        val frame = Frame(box, DefectGrid(box.sizeX + 2, box.sizeY, box.sizeZ + 2))
+        val falls = read(world, frame)
+        val furniture = furniture(world, frame)
+        val result = Defects.search(frame.grid)
+        if (result.looseBlocks * 4 > frame.grid.cells.count { Defects.counts(it) }) return null
+        val pasted = pasted(plugin, world, frame)
+        val findings = ArrayList<Finding>()
+        if ("floating" in kinds || "floating_leaves" in kinds || "cut_trees" in kinds) findings += loose(frame, result, pasted)
+        if ("floating" in kinds) {
+            findings += unsupported(world, frame, result)
+            findings += falling(falls)
+        }
+        findings += trees(plugin, world, frame, result, pasted)
+        if ("cut_trees" in kinds) findings += missing(frame, pasted)
+        if ("floating_displays" in kinds && furniture != null) findings += displays(frame, furniture)
+        val wanted = findings.filter { it.kind in kinds }
+        val names = Sync.main { wanted.associate { it.sample to Blocks.id(world.getBlockData(it.sample.x(), it.sample.y(), it.sample.z())) } }
+        return wanted.map { f ->
+            val (severity, hint) = when (f.kind) {
+                "floating" -> (if (f.count >= 4) Checks.Severity.ERROR else Checks.Severity.WARNING) to
+                    (if (f.fixable) "remove it (find_defects fix=true removes it safely)" else "hold it with a block under or beside it, or remove it")
+                "floating_leaves" -> Checks.Severity.WARNING to "remove them (find_defects fix=true)"
+                "cut_trees" -> Checks.Severity.ERROR to "remove the tree or rebuild its trunk down to the ground"
+                "trees_in_builds" -> Checks.Severity.WARNING to "move the tree off the build or trim the logs and leaves touching it"
+                else -> Checks.Severity.ERROR to "put it on the floor or give it a support"
+            }
+            Checks.Issue(f.kind, severity, f.at.x(), f.at.y(), f.at.z(), f.reason(names[f.sample] ?: "?"), hint, f.weight.toDouble())
+        }
     }
 
     // ---- Reading ----------------------------------------------------------------------------------------------------

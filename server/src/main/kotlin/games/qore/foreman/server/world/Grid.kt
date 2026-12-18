@@ -102,8 +102,12 @@ class Grid private constructor(val box: Box, val snapshots: Snapshots) {
 
     fun shape(x: Int, y: Int, z: Int): Shape = if (inside(x, y, z)) shapes[ids[index(x, y, z)]] else Shape.NONE
 
-    /** Doors, gates and trapdoors (a hatch over a ladder): walked through whatever their state. */
-    fun openable(x: Int, y: Int, z: Int): Boolean = data(x, y, z).let { it is Door || it is Gate || it is TrapDoor }
+    /** Furniture doors and gates' collision cells ([Furniture.doorways]), opened like vanilla ones. */
+    var doorways: Set<Long> = emptySet()
+
+    /** Doors, gates and trapdoors (a hatch over a ladder), furniture ones too: walked through whatever their state. */
+    fun openable(x: Int, y: Int, z: Int): Boolean = data(x, y, z).let { it is Door || it is Gate || it is TrapDoor } ||
+        (doorways.isNotEmpty() && Checks.cellKey(x, y, z) in doorways)
 
     /** What the player collides with: openables count as open. */
     fun solid(x: Int, y: Int, z: Int): Shape = if (openable(x, y, z)) Shape.NONE else shape(x, y, z)

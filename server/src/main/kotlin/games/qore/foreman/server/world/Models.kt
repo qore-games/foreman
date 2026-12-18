@@ -341,8 +341,11 @@ object Models {
 
     private val reading = java.util.concurrent.atomic.AtomicBoolean()
 
-    /** An item model and its `fixed` display transform (what item displays and frames use). */
-    class ItemModel(val baked: Baked, val fixed: Matrix4d)
+    /**
+     * An item model and its `fixed` display transform (what item displays and frames use), and its `head` one (what
+     * ModelEngine's bones are drawn with).
+     */
+    class ItemModel(val baked: Baked, val fixed: Matrix4d, val head: Matrix4d = fixed)
 
     private fun model(id: String, depth: Int = 0): Model? {
         val key = if (':' in id) id else "minecraft:$id"
@@ -598,12 +601,12 @@ object Models {
             quads += baked.quads
             solids += baked.solids
         }
-        return ItemModel(Baked(quads, solids), if (shared) fixed else Matrix4d())
+        return ItemModel(Baked(quads, solids), if (shared) fixed else Matrix4d(), if (shared) parts[0].second.head else Matrix4d())
     }
 
     /** A model file by id (`example:item/furniture/brown_sofa`), baked with its fixed display transform. */
     fun modelFile(id: String): ItemModel? = (if (':' in id) id else "minecraft:$id").let { key -> cached(files, key) {
-        model(key)?.let { ItemModel(bake(it), fixed(it.display["fixed"])) }
+        model(key)?.let { ItemModel(bake(it), fixed(it.display["fixed"]), fixed(it.display["head"])) }
     } }
 
     /** Bakes a model JSON that is not in the sources (yet), with its fixed display transform. */
@@ -614,7 +617,7 @@ object Models {
         val display = HashMap(parent?.display ?: emptyMap())
         json.getAsJsonObject("display")?.entrySet()?.forEach { (k, v) -> display[k] = v.asJsonObject }
         val model = Model(textures, json.getAsJsonArray("elements") ?: parent?.elements, display, false)
-        return ItemModel(bake(model), fixed(display["fixed"]))
+        return ItemModel(bake(model), fixed(display["fixed"]), fixed(display["head"]))
     }
 
     /** ItemTransform: translate, rotate X then Y then Z (applied to the model in reverse), scale, around the center. */

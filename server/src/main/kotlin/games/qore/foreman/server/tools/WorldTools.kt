@@ -36,7 +36,7 @@ object WorldTools {
         plugin.worlds = WorldData(plugin).also { it.start() }
         Chunks.start(plugin)
         Locks.start(plugin)
-        return InspectTools.all(plugin) + QualityTools.all(plugin) + DefectTools.all(plugin) + LockTools.all(plugin) + EditTools.all(plugin) + TerrainTools.all(plugin) + AssetTools.all(plugin) + AssetFileTools.all(plugin) + AssetContentTools.all(plugin) + ClipboardTools.all(plugin) + LibraryTools.all(plugin) + DiffTools.all(plugin) +
+        return InspectTools.all(plugin) + QualityTools.all(plugin) + DefectTools.all(plugin) + SurveyTools.all(plugin) + LockTools.all(plugin) + EditTools.all(plugin) + TerrainTools.all(plugin) + AssetTools.all(plugin) + AssetFileTools.all(plugin) + AssetContentTools.all(plugin) + ClipboardTools.all(plugin) + LibraryTools.all(plugin) + DiffTools.all(plugin) +
             ModelTools.all(plugin) + DisplayTools.all(plugin) + EntityTools.all(plugin) + BuildTools.all(plugin) + LayoutTools.all(plugin) + ObjectTools.all(plugin) + RepairTools.all(plugin) + LandTools.all(plugin) + WorldEditTool.all(plugin)
     }
 

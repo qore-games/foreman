@@ -19,11 +19,13 @@ import games.qore.foreman.server.world.Displays
 import games.qore.foreman.server.world.Edits
 import games.qore.foreman.server.world.Furniture
 import games.qore.foreman.server.world.Grid
+import games.qore.foreman.server.world.LevelChecks
 import games.qore.foreman.server.world.Locks
 import games.qore.foreman.server.world.ModelChecks
 import games.qore.foreman.server.world.Plans
 import games.qore.foreman.server.world.Renderer
 import games.qore.foreman.server.world.Resources
+import games.qore.foreman.server.world.Scene
 import games.qore.foreman.server.world.Sync
 import games.qore.foreman.server.world.Walk
 import org.bukkit.Bukkit
@@ -47,21 +49,42 @@ object QualityTools {
                 "terrain that can't be reached from outside; indoor steps that need a jump; pits and rivers you can't " +
                 "climb out of), doors (blocked or stepped door sides, double door hinges, furniture in front of doors and " +
                 "doorways), ground (builds sunk into or floating above the terrain), terrain (cliffs of 2+ blocks), roads " +
-                "(steps, grades above max_grade, holes), furniture (models inside walls, fronts facing a wall, floor " +
+                "(steps, grades above max_grade, holes), furniture (models inside walls, floor " +
                 "furniture sunk into the blocks under it, hanging off an edge or floating, wall furniture bigger than its " +
-                "wall), collision (furniture models players walk into where it has no collision cell, with the footprint " +
+                "wall), facing (floor furniture turned the wrong way: a front straight into a wall, a seat with its back " +
+                "to the table beside it or facing a wall a block away, a desk or screen turning its back to the seat in " +
+                "front of it, a used piece whose front other furniture blocks), collision (furniture models players walk into where it has no collision cell, with the footprint " +
                 "offsets to add), overlaps (furniture models going into each other or into displays), objects (cables and " +
                 "other line objects through blocks or models, or with an end hanging from nothing), floating (blocks " +
-                "hanging in the air), claims (overlapping claims). Give the area with from/to or an existing mark " +
-                "(`area`); the box is grown by 3 blocks around, keep it on the place (up to a few hundred blocks wide).",
+                "hanging in the air), claims (overlapping claims), reach (from `start`: walkable places nobody reaches, with " +
+                "their size and the step up to them; traps players can't leave without a double jump), stairs (stairs " +
+                "climbing into a wall, a ceiling or mid-air, a first step too high, no headroom, ladders leading nowhere, " +
+                "platforms reached only by a jump), obstruction (ways narrower than `width` because of furniture or a post; " +
+                "full collision cells around thin parts), embedded (furniture models in blocks, collision cells walled into " +
+                "a wall or planter), clutter (furniture placed twice or heaped at random angles, seats without legroom), " +
+                "surface (top blocks wrong for their slope), duplicates (the same display, text, furniture or ModelEngine " +
+                "model twice at one spot, or one board twice side by side on a wall), sunk (displays and ModelEngine models " +
+                "going into blocks past a decal's flush; frames and brackets framing nothing), floating_models (displays, " +
+                "furniture and ModelEngine models nothing holds; `allow_floating` or the tag `floats` for what flies). From " +
+                "`views` (an arrival point, a landmark's approach): occlusion (how much of each of `heroes` the things in " +
+                "front hide, and what), spacing (the angular width of each of `groups` and the gaps between them as seen: " +
+                "equal along a wall is not equal from the arrival); with views alone, from/to are optional. " +
+                "Give the area with from/to or an existing mark " +
+                "(`area`); the box is grown by 3 blocks around, keep it on the place (up to a few hundred blocks wide). " +
+                "For a whole map, use survey.",
             schema {
                 vec("from", "A corner (or use area)", required = false)
                 vec("to", "The opposite corner", required = false)
                 string("area", "A mark to check instead of from/to", required = false)
-                strings("checks", "Subset of: ${Checks.ALL.joinToString(", ")} (default all)", required = false)
+                strings("checks", "Subset of: ${(Checks.ALL + Checks.SIGHT).joinToString(", ")} (default all; occlusion and spacing when views are given)", required = false)
+                strings("allow_floating", "floating_models: what may fly, globs of what pieces show (an item model, `model <id>` for ModelEngine, a furniture id)", required = false)
+                SightCheck.schema(this)
                 array("start", SchemaBuilder.vecSchema(), "Where players come from (a road, an entrance), default: outdoor spots on the area's sides", required = false)
                 array("targets", SchemaBuilder.vecSchema(), "Extra points players must reach (spots the game uses)", required = false)
                 number("max_grade", "Steepest road grade allowed, rise per block over 4 blocks (default 0.5)", required = false)
+                int("width", "The narrowest way players need, in blocks (obstruction, default 2)", required = false)
+                number("max_drop", "The highest drop players take on their way (reach, default 3)", required = false)
+                array("surface_rules", SchemaBuilder.type("object"), "Surface rules (as survey's): {slope, allow, deny, natural, label}; default a natural preset", required = false)
                 bool("fix", "Also fix what is safe to fix automatically: double door hinges, and indoor 1-block steps " +
                     "(a stairs block on the lower side) (default false)", required = false)
                 string("step_block", "Stairs used by fix for the steps (default polished_andesite_stairs)", required = false)
@@ -140,6 +163,13 @@ object QualityTools {
 
     fun check(plugin: Foreman, args: Args): ToolResult {
         val world = plugin.world(args.string("world", null))
+        val requested = args.strings("checks")
+        requested.firstOrNull { it !in Checks.ALL && it !in Checks.SIGHT }?.let { throw ToolError("Unknown check '$it' (${(Checks.ALL + Checks.SIGHT).joinToString(", ")})") }
+        val sight = (if (requested.isEmpty()) Checks.SIGHT.takeIf { args.has("views") }.orEmpty() else requested.filter { it in Checks.SIGHT }).toSet()
+        if (sight.isNotEmpty() && (requested.isNotEmpty() && requested.all { it in Checks.SIGHT } || (!args.has("area") && !args.has("from")))) {
+            val (issues, notes) = SightCheck.run(plugin, world, args, sight, if (args.has("area") || args.has("from")) area(plugin, args) else null)
+            return ToolResult.text(sightText(sight, issues, notes))
+        }
         // Builds the area cuts through are checked whole: cut in half, their rooms would look unreachable.
         var base = area(plugin, args)
         val reach = base.grow(4, 0, 4)
@@ -151,14 +181,15 @@ object QualityTools {
             BlockVector3.at(base.max.x() + 3, min(world.maxHeight - 1, base.max.y() + 6), base.max.z() + 3),
         )
         if (box.volume > MAX_CHECK) throw ToolError("Area too large to check (${box.volume} blocks with its margin, max $MAX_CHECK): check it in parts or tighten y")
-        val checks = args.strings("checks").ifEmpty { Checks.ALL }.toSet()
-        checks.firstOrNull { it !in Checks.ALL }?.let { throw ToolError("Unknown check '$it' (${Checks.ALL.joinToString(", ")})") }
+        val checks = (if (requested.isEmpty()) Checks.ALL else requested.filter { it in Checks.ALL }).toSet()
 
         // Furniture first: what loads with its chunks claims its cells, which the blocks read next must hold.
         Furniture.ensureLoaded(world, box)
         val (furniture, entries) = Sync.main { Furniture.inBox(world, box) to Displays.read(world, box) }
         val grid = Grid.read(world, box)
-        val objects = if ("objects" in checks || "overlaps" in checks) Sync.main { plugin.worlds.objects.find(world, BoundingBox(box.min.x().toDouble(), box.min.y().toDouble(), box.min.z().toDouble(), box.max.x() + 1.0, box.max.y() + 1.0, box.max.z() + 1.0)) }.objects else emptyList()
+        val scene = checks.any { it == "duplicates" || it == "sunk" || it == "floating_models" }
+        val extras = if (scene) Sync.main { Scene.extras(world, box) } else Scene.Extras.NONE
+        val objects = if ("objects" in checks || "overlaps" in checks || scene) Sync.main { plugin.worlds.objects.find(world, BoundingBox(box.min.x().toDouble(), box.min.y().toDouble(), box.min.z().toDouble(), box.max.x() + 1.0, box.max.y() + 1.0, box.max.z() + 1.0)) }.objects else emptyList()
         val lines = objects.filter { it.kind.shape == ObjectKind.Shape.LINE }.map { o ->
             ModelChecks.Line(o.kind.label, o.obj.id, o.line.map { Vector3d(it.x, it.y, it.z) })
         }
@@ -169,14 +200,21 @@ object QualityTools {
             targets = if (args.has("targets")) args.array("targets").map { Args.vecOf(it) } else emptyList(),
             maxGrade = args.double("max_grade", 0.5),
             claims = plugin.worlds.reserved(world.name),
+            width = args.int("width", 2).coerceIn(1, 6),
+            surfaceRules = if (args.has("surface_rules")) Sync.main { LevelChecks.rules(args.array("surface_rules").map { it.asJsonObject }) } else null,
+            maxDrop = args.double("max_drop", 3.0).coerceIn(0.0, 32.0),
+            allowFloating = args.strings("allow_floating"),
         )
-        val report = Checks.run(grid, furniture, shown, checks, options, lines, objectDisplays)
+        val found = Checks.run(grid, furniture, shown, checks, options, lines, objectDisplays, extras)
+        val report = if (sight.isEmpty()) found else SightCheck.run(plugin, world, args, sight, base).let { (issues, notes) ->
+            Checks.Report(found.box, found.issues + issues, found.structures, found.notes + notes, found.hingeFixes, found.steps)
+        }
         plugin.bridge?.onCheck(world, box, report.issues)
 
         val out = StringBuilder()
         val errors = report.issues.filter { it.severity == Checks.Severity.ERROR }
         val warnings = report.issues.filter { it.severity == Checks.Severity.WARNING }
-        out.appendLine("Check of ${base.describe()} (${checks.joinToString(", ")}): ${errors.size} error(s), ${warnings.size} warning(s).")
+        out.appendLine("Check of ${base.describe()} (${(checks + sight).joinToString(", ")}): ${errors.size} error(s), ${warnings.size} warning(s).")
         if (report.issues.isNotEmpty()) out.appendLine("By check: " + report.issues.groupingBy { it.check }.eachCount().entries.joinToString(", ") { "${it.key} ${it.value}" } + ".")
         if (lines.isNotEmpty() && "objects" in checks) out.appendLine("Lines checked: ${lines.size} (${lines.groupingBy { it.label }.eachCount().entries.joinToString(", ") { "${it.value} ${it.key}" }}).")
         if (report.structures.isNotEmpty()) {
@@ -185,7 +223,7 @@ object QualityTools {
         report.notes.forEach { out.appendLine(it) }
         if (furniture.isNotEmpty() && shown.isEmpty()) out.appendLine("Furniture models could not be read (${Resources.status()}): furniture checks were skipped, run check again shortly.")
         val listed = (errors + warnings).take(args.int("limit", 80).coerceIn(1, 500))
-        listed.forEachIndexed { i, issue -> out.appendLine("${i + 1}. ${if (issue.severity == Checks.Severity.ERROR) "ERROR" else "warn"} ${issue.check} ${issue.at()}: ${issue.text}") }
+        listed.forEachIndexed { i, issue -> out.appendLine("${i + 1}. ${if (issue.severity == Checks.Severity.ERROR) "ERROR" else "warn"} ${issue.check} ${issue.at()}: ${issue.text}" + (issue.hint?.let { " -> fix: $it" } ?: "")) }
         if (report.issues.size > listed.size) out.appendLine("… ${report.issues.size - listed.size} more: raise limit, or check a smaller area or fewer checks.")
         if (report.issues.isEmpty()) out.appendLine("No issue found.")
 
@@ -216,18 +254,30 @@ object QualityTools {
         return ToolResult.images(out.toString() + "\nImage: top view, issues circled with their number (red = error).", listOf(Renderer.png(image)))
     }
 
+    /** The text of a check run from views alone. */
+    private fun sightText(kinds: Set<String>, issues: List<Checks.Issue>, notes: List<String>): String {
+        val out = StringBuilder()
+        val sorted = issues.sortedWith(compareBy<Checks.Issue> { it.severity }.thenByDescending { it.weight })
+        out.appendLine("Check from views (${kinds.joinToString(", ")}): ${issues.count { it.severity == Checks.Severity.ERROR }} error(s), ${issues.count { it.severity == Checks.Severity.WARNING }} warning(s).")
+        notes.forEach { out.appendLine(it) }
+        sorted.forEachIndexed { i, issue -> out.appendLine("${i + 1}. ${if (issue.severity == Checks.Severity.ERROR) "ERROR" else "warn"} ${issue.check} ${issue.at()}: ${issue.text}" + (issue.hint?.let { " -> fix: $it" } ?: "")) }
+        if (issues.isEmpty()) out.appendLine("No issue found.")
+        return out.toString()
+    }
+
     // ---- Plans, for the render tool ------------------------------------------------------------------------------
 
     fun plan(world: World, box: Box, y: Int): ToolResult {
         // From the box's own lowest y when lower: upper storeys are then walked to from the ground outside.
         val area = Box(BlockVector3.at(box.min.x() - 2, min(box.min.y(), y - 3), box.min.z() - 2), BlockVector3.at(box.max.x() + 2, y + 10, box.max.z() + 2))
         if (area.sizeX > 160 || area.sizeZ > 160) throw ToolError("Plans are limited to 156x156 blocks: render one building at a time")
-        val grid = Grid.read(world, area)
-        val walk = Walk(grid)
-        val seeds = walk.border()
-        val reached = if (seeds.isEmpty()) null else walk.reach(seeds)
         Furniture.ensureLoaded(world, area)
         val (furniture, entries) = Sync.main { Furniture.inBox(world, area) to Displays.read(world, area) }
+        val grid = Grid.read(world, area)
+        grid.doorways = Furniture.doorways(furniture)
+        val walk = Walk(grid, Furniture.props(furniture))
+        val seeds = walk.border()
+        val reached = if (seeds.isEmpty()) null else walk.reach(seeds)
         val visuals = Displays.bake(entries).associate { it.id to it.baked }
         val image = Plans.render(grid, walk, reached, y, furniture, visuals)
         return ToolResult.image(

@@ -283,7 +283,13 @@ object ModelChecks {
                 when {
                     top == null -> { loose += x to z; if (water) wet = true }
                     top - b >= 0.1 -> { sunk += Triple(x, z, top - b); held += x to z }
-                    else -> { held += x to z; gap = min(gap, b - top) }
+                    else -> {
+                        held += x to z
+                        // The broad base decides which columns need support. Even a one-pixel foot
+                        // in one of them can carry it. A foot over another column cannot.
+                        val foot = if (b - top >= 0.1 && bottom < b) FinishChecks.footHeight(m.solids, column, b) else b
+                        gap = min(gap, foot - top)
+                    }
                 }
             }
             if (sunk.isNotEmpty()) {

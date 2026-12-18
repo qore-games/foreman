@@ -197,18 +197,27 @@ object AssetTools {
         Tool(
             ForemanTool.PLACE_FURNITURE,
             "Places furniture. Floor furniture: {id, pos: the block it stands in (above the floor), or [x, z] " +
-                "to stand on the top block of that column (outdoors), facing: the side its front looks to (north/south/" +
-                "east/west: a sofa against a north wall faces south)}. yaw instead of facing is the yaw of a player " +
-                "placing it (the front turns toward that player). Wall/hanging/ceiling furniture: {id, against: the block " +
+                "to stand on the top block of that column (outdoors), and where its front looks: toward: a point [x, z] " +
+                "its front looks at (a chair toward its table, a stall toward the street: best when placing next to " +
+                "something), or facing: the side (north/south/east/west, or a diagonal like northeast for 8-step " +
+                "furniture: a sofa against a north wall faces south) or degrees clockwise from north}. The front is the " +
+                "side players use (doors, a screen, a desk's sitter side) and a seat faces the way its sitter looks, so " +
+                "a chair and its desk face each other. yaw is the same bearing (0 = front north, 90 = east: the yaw of a " +
+                "player in front looking at it), not where a Minecraft yaw looks (yaw 0 looks south): prefer toward or " +
+                "facing. Wall/hanging/ceiling furniture: {id, against: the block " +
                 "it attaches to, face: the face of that block (north/south/east/west/up/down), yaw? or facing? where the " +
                 "face leaves it free to turn (under a ceiling; else the player's)}, which needs a player online. Or let it find the spot: {id, room: a point [x, y, z] in the room (feet level), or [[x, y, z], " +
                 "[x, y, z]] its floor box, facing? (else any side with its back to a wall)}: back against a wall, front " +
                 "free, clear of doors, doorways and other furniture. {relocate: [x, y, z]} takes the furniture rooted " +
-                "there and moves it to the best spot of its room (fixes furniture blocking a doorway). Each placement " +
-                "is then checked: its model sunk into walls, it blocking a door or doorway. Look at the result with " +
+                "there and moves it to the best spot of its room (fixes furniture blocking a doorway). {turn: [x, y, z], " +
+                "toward | facing | yaw, root?} turns the furniture rooted there where it stands, the same furniture kept " +
+                "(its state, setup, a pasted copy's tags: fixes one facing the wrong way), its root moved to root when " +
+                "given (a two-block piece turned half round keeps its blocks with root on its other end). Each placement " +
+                "is then checked: its model sunk into walls, it blocking a door or doorway, its facing among its " +
+                "neighbours (check `facing`). Look at the result with " +
                 "render view=plan. Undo removes them.",
             schema {
-                array("items", SchemaBuilder.type("object"), "Furniture to place: [{id, pos, facing?, yaw?, state?} | {id, against, face, yaw?}]")
+                array("items", SchemaBuilder.type("object"), "Furniture to place: [{id, pos, toward? | facing? | yaw?, state?} | {id, against, face, yaw?} | {turn, toward | facing | yaw, root?}]")
                 string("claim", "Only place inside this claim (others are refused unless allow_overlap)", required = false)
                 bool("allow_overlap", "Allow placing inside other claims (default false)", required = false)
                 string("world", "World name", required = false)
@@ -743,40 +752,73 @@ object AssetTools {
         val items = args.array("items").map { Args(it.asJsonObject) }
 
         val change = Change("place ${items.size} furniture", world)
-        // Furniture already there (for collisions, relocations) must be loaded first.
-        items.mapNotNull { i -> listOf("relocate", "room", "pos").firstOrNull { i.has(it) }?.let { k -> runCatching { i.array(k) }.getOrNull() } }
+        var turned = 0
+        // Furniture already there (for collisions, relocations, turns) must be loaded first.
+        items.mapNotNull { i -> listOf("relocate", "turn", "room", "pos").firstOrNull { i.has(it) }?.let { k -> runCatching { i.array(k) }.getOrNull() } }
             .mapNotNull { a -> runCatching { if (a.size() == 2 && a[0].isJsonArray) Args.vecOf(a[0]) else if (a.size() == 3) Args.vecOf(a) else null }.getOrNull() }
             .forEach { p -> Furniture.ensureLoaded(world, Box(p.subtract(16, 4, 16), p.add(16, 6, 16))) }
-        val lines = Sync.main {
-            val provider = Furniture.require()
-            items.map { item ->
-                if (item.has("room") || item.has("relocate")) return@map arrange(plugin, world, item, args, change)
-                val pos = if (item.has("pos")) position(world, item) else null
-                (pos ?: item.vec("against", null))?.let { Chunks.keepLoaded(world, Box(it, it)) }
-                val id = item.string("id")
-                val type = Furniture.type(id)
-                val placed = if (item.has("against")) {
-                    // The player calling, else anyone in that world.
-                    val player = args.caller?.let { Bukkit.getPlayer(it.id) }?.takeIf { it.world == world } ?: Bukkit.getOnlinePlayers().firstOrNull { it.world == world }
-                        ?: throw ToolError("Wall/ceiling placement needs a player online in ${world.name}")
-                    val against = item.vec("against")
-                    val face = runCatching { BlockFace.valueOf(item.string("face").uppercase()) }.getOrNull()
-                        ?: throw ToolError("face must be north, south, east, west, up or down")
-                    val block = world.getBlockAt(against.x(), against.y(), against.z())
-                    (if (item.has("yaw") || item.has("facing")) provider.place(type, player, block, face, yaw(item)) else provider.place(type, player, block, face))
-                        ?.also { change.spawnedFurniture += it.handle }?.let(Furniture::of)?.also { change.touch(BlockVector3.at(it.x, it.y, it.z).let { p -> Box(p, p) }) }
-                } else {
-                    pos ?: throw ToolError("Floor furniture needs pos")
-                    QualityTools.guard(plugin, world, Box(pos, pos), args.string("claim", null), args.bool("allow_overlap", false))
-                    Furniture.spawn(world, type, pos, yaw(item), item.string("state", null), change)
+        // Recorded whatever happens: an item that throws (an unknown id, nothing rooted where turn points) must
+        // not leave what the items before it placed or turned out of every history, where no undo reaches it.
+        val lines = try {
+            Sync.main {
+                val provider = Furniture.require()
+                items.map { item ->
+                    if (item.has("turn")) return@map turn(world, item, change) { turned++ }
+                    if (item.has("room") || item.has("relocate")) return@map arrange(plugin, world, item, args, change)
+                    val pos = if (item.has("pos")) position(world, item) else null
+                    (pos ?: item.vec("against", null))?.let { Chunks.keepLoaded(world, Box(it, it)) }
+                    val id = item.string("id")
+                    val type = Furniture.type(id)
+                    val placed = if (item.has("against")) {
+                        // The player calling, else anyone in that world.
+                        val player = args.caller?.let { Bukkit.getPlayer(it.id) }?.takeIf { it.world == world } ?: Bukkit.getOnlinePlayers().firstOrNull { it.world == world }
+                            ?: throw ToolError("Wall/ceiling placement needs a player online in ${world.name}")
+                        val against = item.vec("against")
+                        val face = runCatching { BlockFace.valueOf(item.string("face").uppercase()) }.getOrNull()
+                            ?: throw ToolError("face must be north, south, east, west, up or down")
+                        val block = world.getBlockAt(against.x(), against.y(), against.z())
+                        (if (item.has("yaw") || item.has("facing") || item.has("toward")) provider.place(type, player, block, face, yaw(item, against)) else provider.place(type, player, block, face))
+                            ?.also { change.spawnedFurniture += it.handle }?.let(Furniture::of)?.also { change.touch(BlockVector3.at(it.x, it.y, it.z).let { p -> Box(p, p) }) }
+                    } else {
+                        pos ?: throw ToolError("Floor furniture needs pos")
+                        QualityTools.guard(plugin, world, Box(pos, pos), args.string("claim", null), args.bool("allow_overlap", false))
+                        Furniture.spawn(world, type, pos, yaw(item, pos), item.string("state", null), change)
+                    }
+                    val wanted = if (item.has("against") && !item.has("yaw") && !item.has("facing") && !item.has("toward")) null else yaw(item, pos)
+                    placed?.let { "$id placed at [${it.x}, ${it.y}, ${it.z}] facing ${Checks.front(it.yaw).name.lowercase()}" +
+                        (wanted?.let { w -> snapNote(item, type, w, it.yaw) } ?: "") + inspect(world, it) }
+                        ?: "$id: placement refused (obstructed or protected)"
                 }
-                placed?.let { "$id placed at [${it.x}, ${it.y}, ${it.z}] facing ${Checks.front(it.yaw).name.lowercase()}" + inspect(world, it) }
-                    ?: "$id: placement refused (obstructed or protected)"
             }
+        } finally {
+            change.blocks = change.spawnedFurniture.size + change.removedFurniture.size + turned
+            if (change.blocks > 0) Edits.record(change)
         }
-        change.blocks = change.spawnedFurniture.size + change.removedFurniture.size
-        if (change.blocks > 0) Edits.record(change)
         return ToolResult.text(lines.joinToString("\n"))
+    }
+
+    /**
+     * place_furniture with `turn`: the furniture rooted there turned to face where `facing`, `toward` or `yaw` says,
+     * its root moved to `root` when given (a two-block piece turned half round keeps its cells with its root on its other
+     * end), the same furniture kept. [turned] is run once it is, so the change counts it and undo takes it back. Main
+     * thread.
+     */
+    private fun turn(world: org.bukkit.World, item: Args, change: Change, turned: () -> Unit): String {
+        val at = item.vec("turn")
+        Chunks.keepLoaded(world, Box(at, at))
+        val f = Furniture.inBox(world, Box(at, at)).firstOrNull() ?: throw ToolError("No furniture rooted at ${Box.fmt(at)}")
+        if (!item.has("facing") && !item.has("toward") && !item.has("yaw")) throw ToolError("turn needs facing, toward or yaw")
+        val root = item.vec("root", null) ?: at
+        val wanted = yaw(item, root)
+        val placed = try {
+            Furniture.turn(world, f, root, wanted, change) ?: throw ToolError("This server's furniture doesn't turn in place: remove and place it again")
+        } catch (e: IllegalStateException) {
+            return "${f.id} at ${Box.fmt(at)}: not turned: ${e.message}"
+        }
+        turned()
+        val type = Furniture.type(f.id)
+        return "${f.id} turned at [${placed.x}, ${placed.y}, ${placed.z}] facing ${Checks.front(placed.yaw).name.lowercase()}" +
+            snapNote(item, type, wanted, placed.yaw) + inspect(world, placed)
     }
 
     /** place_furniture with `room` or `relocate`: the best spot of the room (see [Arrange]). Main thread. */
@@ -827,22 +869,50 @@ object AssetTools {
             ?: "$id: placement refused at ${Box.fmt(spot.root)}"
     }
 
-    /** The yaw that makes the front look to `facing` (the placing player stands in front), or `yaw`. */
-    private fun yaw(item: Args): Float {
-        val facing = item.string("facing", null) ?: return item.double("yaw", 0.0).toFloat()
-        return when (facing.lowercase()) {
-            "north" -> 0f; "east" -> 90f; "south" -> 180f; "west" -> 270f
-            else -> throw ToolError("facing must be north, south, east or west")
+    /**
+     * The bearing a piece's front looks to, in degrees clockwise from north (0 north, 90 east), which is the yaw of a
+     * player standing in front of it looking at it: from `toward` (a point the front looks at, from the block at [at]),
+     * `facing` (a side, a diagonal or degrees) or `yaw`.
+     */
+    private fun yaw(item: Args, at: BlockVector3? = null): Float {
+        if (item.has("toward")) {
+            val t = item.array("toward")
+            if (t.size() !in 2..3) throw ToolError("toward is [x, z] or [x, y, z]")
+            val from = at ?: item.vec("against", null) ?: throw ToolError("toward needs pos")
+            val dx = t[0].asDouble - (from.x() + 0.5)
+            val dz = t[t.size() - 1].asDouble - (from.z() + 0.5)
+            if (dx * dx + dz * dz < 1e-6) throw ToolError("toward is the furniture's own block")
+            return Math.toDegrees(kotlin.math.atan2(dx, -dz)).toFloat()
         }
+        val facing = item.string("facing", null) ?: return item.double("yaw", 0.0).toFloat()
+        facing.toDoubleOrNull()?.let { return it.toFloat() }
+        return when (facing.lowercase().replace("_", "").replace("-", "")) {
+            "north" -> 0f; "northeast" -> 45f; "east" -> 90f; "southeast" -> 135f
+            "south" -> 180f; "southwest" -> 225f; "west" -> 270f; "northwest" -> 315f
+            else -> throw ToolError("facing is a side (north, east, south, west, or a diagonal like northeast) or degrees clockwise from north")
+        }
+    }
+
+    /** What `toward` or a `facing` between [type]'s rotation steps gave: where it really faces, when that's well off. */
+    private fun snapNote(item: Args, type: games.qore.foreman.server.api.FurnitureType, wanted: Float, placed: Float): String {
+        if (!item.has("toward") && item.string("facing", null)?.let { it.lowercase() in setOf("north", "east", "south", "west") } != false) return ""
+        val off = Math.abs(Placement.normalize(wanted - placed))
+        return if (off < 20f) "" else " (wanted ${Math.round(Placement.normalize(wanted) + 360) % 360}°: it turns in ${type.rotations()} steps)"
     }
 
     /** Problems of a furniture just placed: its model inside blocks, a door or doorway it blocks. Main thread. */
     private fun inspect(world: org.bukkit.World, f: Furniture.Placed): String {
         val box = Box(BlockVector3.at(f.x - 4, f.y - 2, f.z - 4), BlockVector3.at(f.x + 4, f.y + 4, f.z + 4))
         val grid = Grid.read(world, box)
-        val shown = Displays.bake(Displays.read(world, box).filter { it.id == f.entity })
+        val all = Displays.bake(Displays.read(world, box))
+        val shown = all.filter { it.id == f.entity }
         val report = Checks.run(grid, listOf(f), shown, setOf("furniture", "doors", "collision"), Checks.Options())
-        val mine = report.issues.filter { it.check == "furniture" || it.text.contains(f.id) }
+        // Its facing among its neighbours: a chair turned away from its table, a desk turning its back to the chair
+        val near = Furniture.inBox(world, box).filter { it.handle != f.handle } + f
+        val root = "[${f.x}, ${f.y}, ${f.z}]"
+        val facing = Checks.run(grid, near, all, setOf("facing"), Checks.Options()).issues
+            .filter { (it.x == f.x && it.y == f.y && it.z == f.z) || it.text.contains(root) }
+        val mine = report.issues.filter { it.check == "furniture" || it.text.contains(f.id) } + facing
         val model = shown.firstOrNull()?.baked?.let { " (model ${Displays.describe(it.min, it.max)})" } ?: ""
         return model + mine.joinToString("") { "\n  ! ${it.text}" }
     }
