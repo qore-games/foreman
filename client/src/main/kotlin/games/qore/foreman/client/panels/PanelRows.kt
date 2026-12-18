@@ -2,6 +2,7 @@ package games.qore.foreman.client.panels
 
 import games.qore.foreman.client.link.Bridge
 import games.qore.foreman.client.regions.FieldInput
+import games.qore.foreman.client.ui.kit.Confirm
 import games.qore.foreman.client.ui.kit.Popover
 import games.qore.foreman.client.ui.kit.Style
 import games.qore.foreman.client.ui.kit.Theme
@@ -483,26 +484,6 @@ class PanelRows(private val host: Host) {
             ry += ITEM
         }
         return ry - y + 4
-    }
-
-    /** Asks before running a button that wants it: [question], then [label] or Cancel. */
-    private class Confirm(private val x: Int, private val y: Int, private val question: String, private val label: String, private val style: Style, private val yes: () -> Unit) : Popover {
-        override fun draw(ui: Ui, screenW: Int, screenH: Int, close: () -> Unit) {
-            ui.backdrop(screenW, screenH, close)
-            val w = 200
-            val lines = ui.font.split(net.minecraft.network.chat.Component.literal(question), w - 16).size
-            val h = lines * 10 + 40
-            val left = x.coerceAtMost(screenW - w - 10).coerceAtLeast(10)
-            val top = y.coerceAtMost(screenH - h - 10).coerceAtLeast(10)
-            ui.card(left, top, w, h, Theme.PANEL, Theme.ACCENT_DARK)
-            ui.paragraph(question, left + 8, top + 8, w - 16, Theme.TEXT)
-            val bw = (w - 20) / 2
-            ui.button(left + 8, top + h - 24, bw, 16, label, if (style == Style.DANGER) Style.DANGER else Style.PRIMARY) {
-                close()
-                yes()
-            }
-            ui.button(left + 12 + bw, top + h - 24, bw, 16, "Cancel", Style.GHOST) { close() }
-        }
     }
 
     private companion object {

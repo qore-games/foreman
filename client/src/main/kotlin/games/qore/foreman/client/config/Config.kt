@@ -198,6 +198,10 @@ data class EditorSettings(var tool: String = "", var moveStep: Double = 1.0 / 16
 @Serializable
 data class HubSettings(var section: String = "")
 
+/** The Servers page's list: its JSON file, over the `foreman.servers` system property. */
+@Serializable
+data class ServerListSettings(var file: String = "", var view: String = "state")
+
 @Serializable
 data class Settings(
     var workspaces: MutableList<Workspace> = mutableListOf(),
@@ -211,6 +215,7 @@ data class Settings(
     var lean: LeanSettings = LeanSettings(),
     var editor: EditorSettings = EditorSettings(),
     var hub: HubSettings = HubSettings(),
+    var servers: ServerListSettings = ServerListSettings(),
 )
 
 /** `config/foreman/settings.json`, read once at start and written on every change (this user only: it holds a token). */

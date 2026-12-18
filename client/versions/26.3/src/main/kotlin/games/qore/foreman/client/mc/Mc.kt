@@ -1,6 +1,7 @@
 package games.qore.foreman.client.mc
 
 import com.mojang.blaze3d.platform.InputConstants
+import games.qore.foreman.client.flashback.FlashbackLayer
 import games.qore.foreman.client.mc.mixin.GameRendererAccessor
 import games.qore.foreman.client.mc.mixin.ItemLayerQuadsAccessor
 import net.minecraft.client.Minecraft
@@ -52,4 +53,12 @@ object Mc {
 
     /** The quads a layer of an item draws, in its own space (before the layer's transform). */
     fun itemQuads(layer: ItemStackRenderState.LayerRenderState): List<BakedQuad> = (layer as ItemLayerQuadsAccessor).`foreman$quads`().all()
+
+    /**
+     * The Flashback release the flashback_* tools are built against on this version ("" for none), and its layer: asked
+     * for only once that release is the one installed (its classes are loaded then).
+     */
+    const val FLASHBACK = "0.50.0"
+
+    fun flashback(): FlashbackLayer = FlashbackMc
 }

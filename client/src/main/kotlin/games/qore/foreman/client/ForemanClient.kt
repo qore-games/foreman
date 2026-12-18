@@ -41,6 +41,7 @@ object ForemanClient : ClientModInitializer {
         games.qore.foreman.client.link.PacketFilter.init()
         games.qore.foreman.client.link.NetworkProfiles.init()
         games.qore.foreman.client.link.OutboundProfiles.init()
+        games.qore.foreman.client.link.LagSimulator.init()
         AIClient.init()
         Library.init()
         EntityEditor.init()
@@ -54,6 +55,9 @@ object ForemanClient : ClientModInitializer {
         UiTools.init()
         HudGuides.init()
         FastReload.init()
+        games.qore.foreman.client.flashback.FlashbackTools.init()
+        games.qore.foreman.client.servers.ServerJoin.init()
+        games.qore.foreman.client.servers.ServerButtons.init()
         // Last: its threads list the tools registered above.
         ClientMcp.start()
     }

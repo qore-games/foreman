@@ -1,6 +1,7 @@
 {
 	"required": true,
 	"package": "games.qore.foreman.client.mc.mixin",
+	"plugin": "games.qore.foreman.client.mc.mixin.flashback.FlashbackMixins",
 	"compatibilityLevel": "JAVA_25",
 	"client": [
 		"GameRendererAccessor",

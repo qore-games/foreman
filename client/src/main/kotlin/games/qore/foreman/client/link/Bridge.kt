@@ -139,6 +139,8 @@ data class Hello(
     val mcpUrl: String? = null, val token: String? = null, val editorToken: String? = null, val world: String = "", val dim: String = "", val version: Int = 1,
     val test: Boolean = false, val relay: Boolean = false, val features: List<String> = emptyList(),
     @SerialName("panels_version") val panelsVersion: Int = 0,
+    /** The server's game port and folder name: which server of a server list the player is on. */
+    val port: Int? = null, val server: String? = null,
 )
 
 /**

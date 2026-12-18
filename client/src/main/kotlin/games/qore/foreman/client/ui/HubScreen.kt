@@ -37,7 +37,10 @@ import games.qore.foreman.client.packets.PacketRecorder
 import games.qore.foreman.client.packets.PacketReports
 import games.qore.foreman.client.reload.PackIssues
 import games.qore.foreman.client.reload.ReloadTimer
+import games.qore.foreman.client.servers.ServerDirectory
+import games.qore.foreman.client.servers.ServerJoin
 import games.qore.foreman.client.ui.kit.KitScreen
+import games.qore.foreman.client.ui.kit.Popover
 import games.qore.foreman.client.ui.kit.Style
 import games.qore.foreman.client.ui.kit.Theme
 import games.qore.foreman.client.ui.kit.Ui
@@ -70,6 +73,7 @@ class HubScreen(private var section: Section = lastSection(), private val parent
 
     enum class Section(val group: Group, val icon: String, val label: String, val subtitle: String) {
         HOME(Group.TOP, "⌂", "Home", "What runs now, and where to go next"),
+        SERVERS(Group.TOP, "⇄", "Servers", "Servers a program on this computer lists: join one, start it first when it's stopped"),
         CHATS(Group.AI, "✉", "Chats", "Every AI conversation, whatever the server; each runs on its own"),
         WORKSPACES(Group.AI, "▣", "Workspaces", "Named sets of folders chats work in (configs, code); default ones go to new chats"),
         TOOLS(Group.AI, "⚒", "Tools", "The skills and tools the AI can use here, by provider"),
@@ -91,6 +95,9 @@ class HubScreen(private var section: Section = lastSection(), private val parent
 
     private val rail = 140
     private val pad = 14
+    /** What is drawn over the page until it closes (a server's menu, a question). */
+    private var pop: Popover? = null
+    override val modal get() = pop != null
     private val x0 get() = rail + pad
     private val contentWidth get() = width - x0 - pad
     private val y0 = 50
@@ -112,6 +119,10 @@ class HubScreen(private var section: Section = lastSection(), private val parent
         search = null; nameField = null; folderField = null; instructionsBox = null; instructionsOf = null
         when (section) {
             Section.LOCATIONS, Section.TOOLS -> search = field(width - pad - 180, 16, 180, "Search…")
+            Section.SERVERS -> {
+                search = field(width - pad - 180, 16, 180, "Search: name, group, state…")
+                setting(x0 + 56, height - pad - 18, contentWidth - 56, ServerDirectory.property ?: "/path/to/servers.json", Config.settings.servers.file) { servers.file = it }
+            }
             Section.LIBRARY -> search = field(width - pad - 180, 16, 180, "Search: name, tag, block…")
             Section.MODELS -> search = field(width - pad - 180, 16, 180, "Search: id, folder, furniture…")
             Section.PACKETS -> search = field(width - pad - 180, 16, 180, "Filter: type, entity, field…")
@@ -166,11 +177,25 @@ class HubScreen(private var section: Section = lastSection(), private val parent
         if (Config.settings.hub.section != section.name) Config.update { hub.section = section.name }
     }
 
+    /** Shows [popover] over the page until it closes. */
+    private fun open(popover: Popover) {
+        resetScroll("pick")
+        pop = popover
+    }
+
+    override fun drawOverlay(ui: Ui) {
+        pop?.draw(ui, width, height) { pop = null }
+    }
+
     private fun keepSearch() {
         search?.let { searches[section] = it.value }
     }
 
     override fun keyPressed(event: KeyEvent): Boolean {
+        if (pop != null) {
+            if (event.isEscape) pop = null
+            return true
+        }
         binding?.let { mapping ->
             // Esc cancels, Backspace / Delete unbinds, any other key is the new one.
             when {
@@ -221,6 +246,10 @@ class HubScreen(private var section: Section = lastSection(), private val parent
         ui.text(ui.fit(section.subtitle, contentWidth - (if (search != null) 190 else 0)), x0, 32, Theme.MUTED)
         when (section) {
             Section.HOME -> home(ui)
+            Section.SERVERS -> {
+                ServersPage.draw(ui, x0, y0, contentWidth, height - y0 - pad - 26, search?.value.orEmpty(), parent) { open(it) }
+                ui.text("List file", x0, height - pad - 13, Theme.MUTED)
+            }
             Section.CHATS -> chats(ui)
             Section.WORKSPACES -> workspaces(ui)
             Section.TOOLS -> tools(ui)
@@ -279,6 +308,7 @@ class HubScreen(private var section: Section = lastSection(), private val parent
             val ix = if (s.group.label != null) 18 else 12
             val badge = when (s) {
                 Section.CHATS -> Chats.running.size.takeIf { it > 0 }?.let { "$it" to Theme.AI }
+                Section.SERVERS -> if (ServerJoin.pending != null) "…" to Theme.WARN else null
                 Section.AGENTS -> if (ClientMcp.externalEnabled) "●" to Theme.OK else null
                 Section.LOCATIONS -> if (Tools.active === LocationEditor) "●" to Theme.ACCENT else null
                 Section.SELECTION -> if (Tools.active === SelectionTool || Tools.active === WorldEditTool) "●" to Theme.ACCENT else null

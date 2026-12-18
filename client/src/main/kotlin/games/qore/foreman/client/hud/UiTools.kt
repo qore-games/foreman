@@ -7,6 +7,7 @@ import games.qore.foreman.client.hud.TextLayout.fmt
 import games.qore.foreman.client.mcp.ClientMcp
 import games.qore.foreman.client.mcp.ClientTool
 import games.qore.foreman.client.mcp.ClientTools
+import games.qore.foreman.client.mcp.InputTools
 import games.qore.foreman.client.mcp.ToolFailure
 import games.qore.foreman.client.mixin.FontAccessor
 import games.qore.foreman.client.util.bool
@@ -65,9 +66,11 @@ object UiTools {
             "ui_watch",
             "Watches a HUD text for `seconds` and reports every change that drew a glyph somewhere else: which glyphs moved and " +
                 "by how much, the part whose text changed (before → after) and its net advance. Make the text change meanwhile: " +
-                "`command` runs as the player right after the watch starts (a test command, an item use…).",
+                "`command` runs as the player right after the watch starts (a test command, an item use…), `key` taps a key " +
+                "binding then (`key.swapOffhand`, `key.use`…, as client_key).",
             ClientTools.schema("element" to "string: $elements (default action_bar)", "index" to "integer: which boss bar (default 0)",
-                "seconds" to "integer: how long (default 10, max 60)", "command" to "string: optional command to run as the player (without the slash)"),
+                "seconds" to "integer: how long (default 10, max 60)", "command" to "string: optional command to run as the player (without the slash)",
+                "key" to "string: optional key binding id to tap once the watch started"),
             acts = { false },
             group = "HUD",
         ) { scope, args ->
@@ -75,11 +78,15 @@ object UiTools {
             val seconds = (args["seconds"].int() ?: 10).coerceIn(1, 60)
             val command = args["command"].str()?.removePrefix("/")?.takeIf { it.isNotBlank() }
             if (command != null && !scope.allowCommands) throw ToolFailure("This session may not run commands")
+            val key = args["key"].str()?.takeIf { it.isNotBlank() }
+            if (key != null && !scope.allowCommands) throw ToolFailure("This session may not press keys")
+            val mapping = key?.let { ClientTools.onClient { InputTools.mapping(it) } }
             val done = CompletableFuture<String>()
             ClientTools.onClient {
                 HudInspector.watch(element, args["index"].int() ?: 0, seconds) { done.complete(HudInspector.watchReport(it)) }
                 command?.let { Minecraft.getInstance().connection?.sendCommand(it) }
             }
+            mapping?.let { InputTools.play(listOf(InputTools.Step(setOf(it), 1))) }
             listOf(ClientMcp.text(done.get(seconds + 10L, TimeUnit.SECONDS)))
         })
 

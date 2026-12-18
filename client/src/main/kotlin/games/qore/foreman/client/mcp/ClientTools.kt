@@ -59,6 +59,7 @@ object ClientTools {
         ScreenTools.init()
         InputTools.init()
         MoveTools.init()
+        games.qore.foreman.client.move.TrackTool.init()
         TraceTools.init()
         PerfTools.init()
         MetricTools.init()
