@@ -26,6 +26,7 @@ enum class ForemanTool(val id: String, val group: String, val requires: String? 
     CLAIM("claim", "Quality", WORLD_EDIT),
     CHECK_LAYOUT("check_layout", "Quality", WORLD_EDIT),
     FIND_DEFECTS("find_defects", "Quality", WORLD_EDIT),
+    SURVEY("survey", "Quality", WORLD_EDIT),
     LOCK_AREA("lock_area", "Quality", WORLD_EDIT),
     UNLOCK_AREA("unlock_area", "Quality", WORLD_EDIT),
 

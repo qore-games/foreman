@@ -51,6 +51,15 @@ interface FurnitureProvider {
         place(type, player, against, face)
 
     /**
+     * Turns the furniture [handle] of [world] to [yaw] (as in [spawn]) with its root moved to [root] (kept where it is
+     * when null), the same furniture kept: its state, its setup and whatever tags it (a pasted copy's, which a sync
+     * then replaces as usual). Fixes a piece facing the wrong way where it stands. Null when the provider can't;
+     * throws IllegalStateException saying why when refused (a block or another furniture where it would go, it doesn't
+     * turn). By default null.
+     */
+    fun turn(world: World, handle: UUID, yaw: Float, root: Location?): PlacedFurniture? = null
+
+    /**
      * Removes the furniture [handle] (from [PlacedFurniture.handle]) of [world] without drops; false when it is gone.
      * Look it up in [world] only: worlds cloned from one map hold furniture with the same handles.
      */
@@ -76,6 +85,19 @@ interface FurnitureType {
 
     /** It does something when used (seat, container…): players must be able to reach it. */
     fun interactive(): Boolean
+
+    /**
+     * Where players sit on it, relative to the root block, unrotated (front facing north); empty when nobody sits on
+     * it. A seat faces the way its sitter looks, so `check` (facing) knows a chair turned away from its table or a desk
+     * turning its back to its chair. By default none.
+     */
+    fun seats(): List<Vector> = emptyList()
+
+    /**
+     * Players open it to pass (a door, a gate): its collision cells stop them only while it is closed, so `check` and
+     * `survey` walk through them like a vanilla door. By default false.
+     */
+    fun opens(): Boolean = false
 
     /** The item model (`namespace:path`, as in an item's `item_model`) it shows, for renders; null when unknown. */
     fun model(): String?
